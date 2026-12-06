@@ -184,12 +184,12 @@ REDUCT_API void reduct_error_print(const reduct_error_t* error, FILE* file);
  * @param _expr The expression to check.
  * @param ... The error message format string and any optional arguments.
  */
-#define REDUCT_ERROR_ASSERT_AT(_reduct, _expr, ...) \
+#define REDUCT_ERROR_ASSERT_AT(_reduct, _handle, _expr, ...) \
     do \
     { \
         if (REDUCT_UNLIKELY(!(_expr))) \
         { \
-            REDUCT_ERROR_THROW_AT(_reduct, _handle __VA_ARGS__); \
+            REDUCT_ERROR_THROW_AT(_reduct, _handle, __VA_ARGS__); \
         } \
     } while (0)
 
