@@ -33,27 +33,27 @@ typedef struct reduct_builder
     reduct_atom_t* falseAtom;
 } reduct_builder_t;
 
-#define REDUCT_BUILD_ERROR(_builder, _handle, ...)                                                                     \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        reduct_site_t __site = reduct_handle_get_site(_handle);                                                        \
-        if (reduct_site_is_none(__site))                                                                               \
-        {                                                                                                              \
-            __site = reduct_site_from_item((_builder)->lastItem);                                                      \
-        }                                                                                                              \
-        reduct_error_raise((_builder)->reduct, __site, REDUCT_ERROR_TYPE_COMPILE, __VA_ARGS__);                        \
+#define REDUCT_BUILD_ERROR(_builder, _handle, ...) \
+    do \
+    { \
+        reduct_site_t __site = reduct_handle_get_site(_handle); \
+        if (reduct_site_is_none(__site)) \
+        { \
+            __site = reduct_site_from_item((_builder)->lastItem); \
+        } \
+        reduct_error_raise((_builder)->reduct, __site, REDUCT_ERROR_TYPE_COMPILE, __VA_ARGS__); \
     } while (0)
 
-#define REDUCT_BUILD_ERROR_LAST(_builder, ...)                                                                         \
+#define REDUCT_BUILD_ERROR_LAST(_builder, ...) \
     REDUCT_BUILD_ERROR((_builder), REDUCT_HANDLE_FROM_ITEM((_builder)->lastItem), __VA_ARGS__)
 
-#define REDUCT_BUILD_ERROR_ASSERT(_builder, _expr, ...)                                                                \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (REDUCT_UNLIKELY(!(_expr)))                                                                                 \
-        {                                                                                                              \
-            REDUCT_BUILD_ERROR_LAST((_builder), __VA_ARGS__);                                                          \
-        }                                                                                                              \
+#define REDUCT_BUILD_ERROR_ASSERT(_builder, _expr, ...) \
+    do \
+    { \
+        if (REDUCT_UNLIKELY(!(_expr))) \
+        { \
+            REDUCT_BUILD_ERROR_LAST((_builder), __VA_ARGS__); \
+        } \
     } while (0)
 
 #define REDUCT_BUILDER_RESOLVE_ORIGIN_MAX_DEPTH 128
@@ -447,8 +447,8 @@ static reduct_rvsdg_origin_t* reduct_build_if(reduct_builder_t* builder, reduct_
     assert(builder != NULL);
     assert(list != NULL);
 
-    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 3 || list->length == 4,
-        "if: expected 2 or 3 arguments, got %zu", (size_t)list->length - 1);
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 3 || list->length == 4, "if: expected 2 or 3 arguments, got %zu",
+        (size_t)list->length - 1);
 
     reduct_handle_t cond = list->handles[1];
     reduct_handle_t then = list->handles[2];

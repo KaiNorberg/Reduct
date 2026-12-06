@@ -12,8 +12,9 @@ struct reduct_item;
  * @brief Source sites.
  * @defgroup site Site
  *
- * A site describes the origin of an item from a source text by storing the id of the module whose buffer it belongs to and a byte offset within that buffer.
- * 
+ * A site describes the origin of an item from a source text by storing the id of the module whose buffer it belongs to
+ * and a byte offset within that buffer.
+ *
  * Sites are primarily used to store where an item originated for error reporting.
  *
  * @{
@@ -45,7 +46,9 @@ REDUCT_API bool reduct_site_is_none(reduct_site_t site);
 /**
  * @brief Get the site an item was created from.
  *
- * @note Items created by the parser carry the site of the text they were parsed from, items created by the evaluator carry the site of the instruction that created them, and items created by natives or the garbage collector carry no site.
+ * @note Items created by the parser carry the site of the text they were parsed from, items created by the evaluator
+ * carry the site of the instruction that created them, and items created by natives or the garbage collector carry no
+ * site.
  *
  * @param item Pointer to the item, may be NULL.
  * @return The site of the item, or `REDUCT_SITE_NONE`.

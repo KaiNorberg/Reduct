@@ -19,7 +19,7 @@ static inline reduct_site_t reduct_parse_site(reduct_parse_ctx_t* ctx, const cha
     return (reduct_site_t){.offset = (uint32_t)(ptr - ctx->module->buffer), .moduleId = ctx->module->id};
 }
 
-#define REDUCT_PARSE_ERROR(_ctx, _ptr, ...)                                                                            \
+#define REDUCT_PARSE_ERROR(_ctx, _ptr, ...) \
     reduct_error_raise((_ctx)->reduct, reduct_parse_site((_ctx), (_ptr)), REDUCT_ERROR_TYPE_SYNTAX, __VA_ARGS__)
 
 static reduct_handle_t reduct_parse_expression(reduct_parse_ctx_t* ctx);
@@ -70,8 +70,7 @@ static reduct_handle_t reduct_parse_dot_finalize(reduct_parse_ctx_t* ctx, reduct
     if (REDUCT_HANDLE_IS_NIL(target))
     {
         reduct_item_t* pathItem = REDUCT_CONTAINER_OF(path, reduct_item_t, list);
-        REDUCT_PARSE_ERROR(ctx, ctx->module->buffer + pathItem->site.offset,
-            "dot notation: missing target");
+        REDUCT_PARSE_ERROR(ctx, ctx->module->buffer + pathItem->site.offset, "dot notation: missing target");
     }
 
     reduct_list_t* wrapper = reduct_list_new(ctx->reduct, 3);
@@ -347,8 +346,7 @@ static reduct_parse_precedence_t reduct_parse_get_precedence(reduct_parse_ctx_t*
     }
 
     const char* ptr = ctx->module->buffer + REDUCT_CONTAINER_OF(atom, reduct_item_t, atom)->site.offset;
-    REDUCT_PARSE_ERROR(ctx, ptr, "unexpected operator '%.*s'", (int)atom->length,
-        atom->string);
+    REDUCT_PARSE_ERROR(ctx, ptr, "unexpected operator '%.*s'", (int)atom->length, atom->string);
 }
 
 static reduct_handle_t reduct_parse_infix_transform_recursive(reduct_parse_ctx_t* ctx, reduct_list_t* list, size_t* pos,
@@ -511,8 +509,7 @@ static inline reduct_list_t* reduct_parse_list(reduct_parse_ctx_t* ctx, char exp
                 break;
             }
 
-            REDUCT_PARSE_ERROR(ctx, ctx->ptr, "unexpected end of file, missing '%c'",
-                expectedClose);
+            REDUCT_PARSE_ERROR(ctx, ctx->ptr, "unexpected end of file, missing '%c'", expectedClose);
         }
 
         if (*ctx->ptr == expectedClose)

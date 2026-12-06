@@ -54,17 +54,17 @@ typedef enum reduct_function_flags
  */
 typedef struct reduct_function
 {
-    uint32_t instCount;                     ///< Number of instructions.
-    uint32_t instCapacity;                  ///< Capacity of the instruction array.
-    reduct_inst_t* insts;                   ///< An array of instructions.
-    reduct_site_t* sources;                 ///< The source site of each instruction, parallel to `insts`.
-    reduct_handle_t* constants;             ///< Static constant values. Slot `i` is `captureCount + i`.
-    uint16_t constantCount;                 ///< Number of static constants.
-    uint16_t constantCapacity;              ///< Capacity of the constants array.
-    uint16_t captureCount;                  ///< Number of captured-variable slots.
-    uint16_t registerCount;                 ///< The number of registers the function uses.
-    uint8_t arity;                          ///< The number of arguments the function expects.
-    reduct_function_flags_t flags;          ///< The function flags.
+    uint32_t instCount;            ///< Number of instructions.
+    uint32_t instCapacity;         ///< Capacity of the instruction array.
+    reduct_inst_t* insts;          ///< An array of instructions.
+    reduct_site_t* sources;        ///< The source site of each instruction, parallel to `insts`.
+    reduct_handle_t* constants;    ///< Static constant values. Slot `i` is `captureCount + i`.
+    uint16_t constantCount;        ///< Number of static constants.
+    uint16_t constantCapacity;     ///< Capacity of the constants array.
+    uint16_t captureCount;         ///< Number of captured-variable slots.
+    uint16_t registerCount;        ///< The number of registers the function uses.
+    uint8_t arity;                 ///< The number of arguments the function expects.
+    reduct_function_flags_t flags; ///< The function flags.
 } reduct_function_t;
 
 /**
@@ -114,7 +114,8 @@ static inline void reduct_function_emit(struct reduct* reduct, reduct_function_t
 /**
  * @brief Get the site of the instruction a pointer points into.
  *
- * @note The instruction pointer of a frame points at the instruction after the one being executed, so the site is looked up for the instruction before it.
+ * @note The instruction pointer of a frame points at the instruction after the one being executed, so the site is
+ * looked up for the instruction before it.
  *
  * @param func The function the pointer points into.
  * @param ip The instruction pointer, may point one past the end of the function.

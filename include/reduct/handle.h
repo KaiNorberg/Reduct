@@ -631,14 +631,13 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  * @param _c The second handle.
  * @param _op The arithmetic operator, (e.g., +, -, *, etc.)
  */
-#define REDUCT_HANDLE_ARITHMETIC_FAST(_reduct, _a, _b, _c, _op)                                                        \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        double _bv, _cv;                                                                                               \
-        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv);                                                   \
-        *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv _op _cv);                                                                \
-    } while (0)                                                                                                        \
-
+#define REDUCT_HANDLE_ARITHMETIC_FAST(_reduct, _a, _b, _c, _op) \
+    do \
+    { \
+        double _bv, _cv; \
+        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
+        *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv _op _cv); \
+    } while (0)
 
 /**
  * @brief Perform a division operation on two handles with a fast path for numbers.
@@ -648,18 +647,17 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  * @param _b The dividend handle.
  * @param _c The divisor handle.
  */
-#define REDUCT_HANDLE_DIV_FAST(_reduct, _a, _b, _c)                                                                    \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        double _bv, _cv;                                                                                               \
-        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv);                                                   \
-        if (REDUCT_UNLIKELY(_cv == 0.0))                                                                               \
-        {                                                                                                              \
-            REDUCT_ERROR_THROW(_reduct, "division by zero");                                                           \
-        }                                                                                                              \
-        *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv / _cv);                                                                  \
-    } while (0)                                                                                                        \
-
+#define REDUCT_HANDLE_DIV_FAST(_reduct, _a, _b, _c) \
+    do \
+    { \
+        double _bv, _cv; \
+        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
+        if (REDUCT_UNLIKELY(_cv == 0.0)) \
+        { \
+            REDUCT_ERROR_THROW(_reduct, "division by zero"); \
+        } \
+        *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv / _cv); \
+    } while (0)
 
 /**
  * @brief Perform a modulo operation on two handles with a fast path for numbers.
@@ -669,18 +667,17 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  * @param _b The dividend handle.
  * @param _c The divisor handle.
  */
-#define REDUCT_HANDLE_MOD_FAST(_reduct, _a, _b, _c)                                                                    \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        double _bv, _cv;                                                                                               \
-        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv);                                                   \
-        if (REDUCT_UNLIKELY(_cv == 0.0))                                                                               \
-        {                                                                                                              \
-            REDUCT_ERROR_THROW(_reduct, "division by zero");                                                           \
-        }                                                                                                              \
-        *(_a) = REDUCT_HANDLE_FROM_NUMBER(fmod(_bv, _cv));                                                             \
-    } while (0)                                                                                                        \
-
+#define REDUCT_HANDLE_MOD_FAST(_reduct, _a, _b, _c) \
+    do \
+    { \
+        double _bv, _cv; \
+        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
+        if (REDUCT_UNLIKELY(_cv == 0.0)) \
+        { \
+            REDUCT_ERROR_THROW(_reduct, "division by zero"); \
+        } \
+        *(_a) = REDUCT_HANDLE_FROM_NUMBER(fmod(_bv, _cv)); \
+    } while (0)
 
 /**
  * @brief Perform a bitwise operation on two handles with a fast path for numbers.
@@ -691,14 +688,13 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  * @param _c The second handle.
  * @param _op The bitwise operator, (e.g., &, |, ^, etc.)
  */
-#define REDUCT_HANDLE_BITWISE_FAST(_reduct, _a, _b, _c, _op)                                                           \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        double _bv, _cv;                                                                                               \
-        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv);                                                   \
-        *(_a) = REDUCT_HANDLE_FROM_NUMBER((double)((int64_t)_bv _op(int64_t)_cv));                                     \
-    } while (0)                                                                                                        \
-
+#define REDUCT_HANDLE_BITWISE_FAST(_reduct, _a, _b, _c, _op) \
+    do \
+    { \
+        double _bv, _cv; \
+        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
+        *(_a) = REDUCT_HANDLE_FROM_NUMBER((double)((int64_t)_bv _op(int64_t) _cv)); \
+    } while (0)
 
 /**
  * @brief Check if a handle is truthy.

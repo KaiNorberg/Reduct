@@ -30,7 +30,7 @@ typedef struct reduct_atom reduct_atom_t;
  * throws an error naming both the keyword and the field.
  *
  * Application is lenient by default such that unknown keys, malformed entries, and invalid values are skipped
- * non-destructively. 
+ * non-destructively.
  *
  * Schemas are append-only. Once registered, a schema is never modified or freed before VM teardown, to allow
  * `reduct_schema_apply()` to run without holding any locks.
@@ -159,7 +159,8 @@ REDUCT_API reduct_schema_id_t reduct_schema_new(struct reduct* reduct, size_t co
  * @param flags Apply flags.
  * @param out Pointer to the destination C structure.
  */
-REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id, reduct_handle_t listHandle, reduct_schema_apply_flags_t flags, void* out);
+REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id, reduct_handle_t listHandle,
+    reduct_schema_apply_flags_t flags, void* out);
 
 /**
  * @brief Look up which field an atom corresponds to within a schema.
@@ -197,8 +198,7 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
  * @param _reduct Pointer to the Reduct structure.
  * @param _schema A static array of `reduct_schema_t`.
  */
-#define REDUCT_SCHEMA_NEW(_reduct, _schema) \
-    reduct_schema_new((_reduct), REDUCT_ARRAY_SIZE(_schema), (_schema))
+#define REDUCT_SCHEMA_NEW(_reduct, _schema) reduct_schema_new((_reduct), REDUCT_ARRAY_SIZE(_schema), (_schema))
 
 /**
  * @brief Helper macro to define a schema field.
@@ -230,7 +230,7 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
     { \
         (_key), offsetof(_struct, _member), sizeof(((_struct*)0)->_member), REDUCT_SCHEMA_TYPE_ARRAY, \
         { \
-            .array = { REDUCT_SCHEMA_TYPE_##_subtype, sizeof(((_struct*)0)->_member[0]) } \
+            .array = {REDUCT_SCHEMA_TYPE_##_subtype, sizeof(((_struct*)0)->_member[0])} \
         } \
     }
 
@@ -249,7 +249,7 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
     { \
         (_key), offsetof(_struct, _member), sizeof(((_struct*)0)->_member), REDUCT_SCHEMA_TYPE_ENUM, \
         { \
-            .enumeration = {(_entries), REDUCT_ARRAY_SIZE(_entries) } \
+            .enumeration = {(_entries), REDUCT_ARRAY_SIZE(_entries)} \
         } \
     }
 

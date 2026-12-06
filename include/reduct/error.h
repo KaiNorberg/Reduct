@@ -42,17 +42,17 @@ typedef enum reduct_error_type
  */
 typedef struct reduct_error
 {
-    reduct_site_t site;      ///< The site the error is reported at.
-    jmp_buf jmp;             ///< Jump buffer of the handler.
-    reduct_error_type_t type; ///< The type of the error.
-    char message[REDUCT_ERROR_MAX_LEN];                      ///< The formatted error message.
-    struct reduct_error* prev;                               ///< Previous error handler in the stack.
-    struct reduct* reduct;                                   ///< The owning Reduct structure.
-    size_t evalFrameCount;                                   ///< The frame count when the handler was pushed.
-    size_t evalRegCount;                                     ///< The register count when the handler was pushed.
-    size_t scratchSize;                                      ///< The scratch depth when the handler was pushed.
-    reduct_site_t frames[REDUCT_ERROR_BACKTRACE_MAX];        ///< The sites of the frames below the error.
-    uint8_t frameCount;                                      ///< The number of backtrace frames.
+    reduct_site_t site;                               ///< The site the error is reported at.
+    jmp_buf jmp;                                      ///< Jump buffer of the handler.
+    reduct_error_type_t type;                         ///< The type of the error.
+    char message[REDUCT_ERROR_MAX_LEN];               ///< The formatted error message.
+    struct reduct_error* prev;                        ///< Previous error handler in the stack.
+    struct reduct* reduct;                            ///< The owning Reduct structure.
+    size_t evalFrameCount;                            ///< The frame count when the handler was pushed.
+    size_t evalRegCount;                              ///< The register count when the handler was pushed.
+    size_t scratchSize;                               ///< The scratch depth when the handler was pushed.
+    reduct_site_t frames[REDUCT_ERROR_BACKTRACE_MAX]; ///< The sites of the frames below the error.
+    uint8_t frameCount;                               ///< The number of backtrace frames.
 } reduct_error_t;
 
 /**
@@ -101,8 +101,8 @@ REDUCT_API void reduct_error_pop(struct reduct* reduct);
  * @param message The error message format string.
  * @param ... The arguments for the format string.
  */
-REDUCT_API REDUCT_NORETURN void reduct_error_raise(struct reduct* reduct, reduct_site_t site,
-    reduct_error_type_t type, const char* message, ...);
+REDUCT_API REDUCT_NORETURN void reduct_error_raise(struct reduct* reduct, reduct_site_t site, reduct_error_type_t type,
+    const char* message, ...);
 
 /**
  * @brief Format and print the error to a file.
@@ -124,8 +124,8 @@ REDUCT_API void reduct_error_print(const reduct_error_t* error, FILE* file);
  * @param _reduct Pointer to the Reduct structure.
  * @param _error Pointer to the error structure.
  */
-#define REDUCT_ERROR_TRY(_reduct, _error)                                                                              \
-    for (int _once = (reduct_error_push((_reduct), (_error)), 0); _once < 1; (reduct_error_pop(_reduct), _once++))    \
+#define REDUCT_ERROR_TRY(_reduct, _error) \
+    for (int _once = (reduct_error_push((_reduct), (_error)), 0); _once < 1; (reduct_error_pop(_reduct), _once++)) \
         if (setjmp((_error)->jmp) == 0)
 
 /**
@@ -134,7 +134,7 @@ REDUCT_API void reduct_error_print(const reduct_error_t* error, FILE* file);
  * @param _reduct Pointer to the Reduct structure.
  * @param ... The error message format string and any optional arguments.
  */
-#define REDUCT_ERROR_THROW(_reduct, ...)                                                                               \
+#define REDUCT_ERROR_THROW(_reduct, ...) \
     reduct_error_raise((_reduct), REDUCT_SITE_NONE, REDUCT_ERROR_TYPE_RUNTIME, __VA_ARGS__)
 
 /**
@@ -148,7 +148,7 @@ REDUCT_API void reduct_error_print(const reduct_error_t* error, FILE* file);
  * @param _handle The handle of the value the error is about.
  * @param ... The error message format string and any optional arguments.
  */
-#define REDUCT_ERROR_THROW_AT(_reduct, _handle, ...)                                                                   \
+#define REDUCT_ERROR_THROW_AT(_reduct, _handle, ...) \
     reduct_error_raise((_reduct), reduct_handle_get_site(_handle), REDUCT_ERROR_TYPE_RUNTIME, __VA_ARGS__)
 
 /**
@@ -157,7 +157,7 @@ REDUCT_API void reduct_error_print(const reduct_error_t* error, FILE* file);
  * @param _reduct Pointer to the Reduct structure.
  * @param ... The error message format string and any optional arguments.
  */
-#define REDUCT_ERROR_INTERNAL(_reduct, ...)                                                                            \
+#define REDUCT_ERROR_INTERNAL(_reduct, ...) \
     reduct_error_raise((_reduct), REDUCT_SITE_NONE, REDUCT_ERROR_TYPE_INTERNAL, __VA_ARGS__)
 
 /**
@@ -167,13 +167,30 @@ REDUCT_API void reduct_error_print(const reduct_error_t* error, FILE* file);
  * @param _expr The expression to check.
  * @param ... The error message format string and any optional arguments.
  */
-#define REDUCT_ERROR_ASSERT(_reduct, _expr, ...)                                                                       \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (REDUCT_UNLIKELY(!(_expr)))                                                                                 \
-        {                                                                                                              \
-            REDUCT_ERROR_THROW(_reduct, __VA_ARGS__);                                                                 \
-        }                                                                                                              \
+#define REDUCT_ERROR_ASSERT(_reduct, _expr, ...) \
+    do \
+    { \
+        if (REDUCT_UNLIKELY(!(_expr))) \
+        { \
+            REDUCT_ERROR_THROW(_reduct, __VA_ARGS__); \
+        } \
+    } while (0)
+
+/**
+ * @brief Throw a runtime error if the expression is false at the site of a value.
+ *
+ * @param _reduct Pointer to the Reduct structure.
+ * @param _handle The handle of the value the potential error is about.
+ * @param _expr The expression to check.
+ * @param ... The error message format string and any optional arguments.
+ */
+#define REDUCT_ERROR_ASSERT_AT(_reduct, _expr, ...) \
+    do \
+    { \
+        if (REDUCT_UNLIKELY(!(_expr))) \
+        { \
+            REDUCT_ERROR_THROW_AT(_reduct, _handle __VA_ARGS__); \
+        } \
     } while (0)
 
 /**
@@ -184,7 +201,7 @@ REDUCT_API void reduct_error_print(const reduct_error_t* error, FILE* file);
  * @param _reduct Pointer to the Reduct structure.
  * @param _error Pointer to the error structure.
  */
-#define REDUCT_ERROR_RETHROW(_reduct, _error)                                                                          \
+#define REDUCT_ERROR_RETHROW(_reduct, _error) \
     reduct_error_raise((_reduct), (_error)->site, REDUCT_ERROR_TYPE_RUNTIME, "%s", (_error)->message)
 
 /** @} */
