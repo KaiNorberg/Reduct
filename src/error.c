@@ -1,8 +1,11 @@
-#include "reduct/function.h"
+#include <reduct/closure.h>
 #include <reduct/error.h>
 #include <reduct/eval.h>
+#include <reduct/function.h>
 #include <reduct/item.h>
+#include <reduct/module.h>
 #include <reduct/reduct.h>
+#include <reduct/site.h>
 
 #include <setjmp.h>
 #include <stdarg.h>
@@ -24,104 +27,6 @@ static inline const char* reduct_error_type_str(reduct_error_type_t type)
         return "internal error";
     default:
         return "error";
-    }
-}
-
-static inline size_t reduct_error_get_region_length(const char* ptr, const char* end)
-{
-    if (ptr >= end)
-    {
-        return 0;
-    }
-
-    if (*ptr == '(')
-    {
-        size_t depth = 0;
-        bool inString = false;
-        const char* current = ptr;
-        while (current < end)
-        {
-            if (*current == '\\' && current + 1 < end)
-            {
-                current += 2;
-                continue;
-            }
-            if (*current == '"')
-            {
-                inString = !inString;
-            }
-            else if (!inString)
-            {
-                if (*current == '(')
-                {
-                    depth++;
-                }
-                else if (*current == ')')
-                {
-                    depth--;
-                    if (depth == 0)
-                    {
-                        current++;
-                        break;
-                    }
-                }
-            }
-            current++;
-        }
-        return (size_t)(current - ptr);
-    }
-    else if (*ptr == '"')
-    {
-        const char* current = ptr + 1;
-        while (current < end)
-        {
-            if (*current == '\\' && current + 1 < end)
-            {
-                current += 2;
-                continue;
-            }
-            if (*current == '"')
-            {
-                current++;
-                break;
-            }
-            current++;
-        }
-        return (size_t)(current - ptr);
-    }
-    else
-    {
-        const char* current = ptr;
-        while (current < end && *current != ' ' && *current != '\t' && *current != '\n' && *current != '\r' &&
-            *current != '(' && *current != ')')
-        {
-            current++;
-        }
-        return (size_t)(current - ptr);
-    }
-}
-
-static inline void reduct_error_get_row_column_raw(const char* input, size_t position, size_t* row, size_t* column)
-{
-    *row = 1;
-    *column = 1;
-
-    if (input == NULL)
-    {
-        return;
-    }
-
-    for (size_t i = 0; i < position; i++)
-    {
-        if (input[i] == '\n')
-        {
-            (*row)++;
-            *column = 1;
-        }
-        else
-        {
-            (*column)++;
-        }
     }
 }
 
@@ -211,112 +116,108 @@ static inline void reduct_error_print_context(FILE* file, const char* input, siz
     }
 }
 
-REDUCT_API void reduct_error_print(reduct_error_t* error, FILE* file)
+static inline reduct_module_t* reduct_error_get_module(const reduct_error_t* error, reduct_site_t site)
+{
+    if (error->reduct == NULL || reduct_site_is_none(site))
+    {
+        return NULL;
+    }
+
+    return reduct_module_lookup(error->reduct, site.moduleId);
+}
+
+static inline const char* reduct_error_get_path(const reduct_error_t* error, reduct_site_t site)
+{
+    reduct_module_t* module = reduct_error_get_module(error, site);
+    if (module == NULL)
+    {
+        return NULL;
+    }
+
+    return module->path[0] != '\0' ? module->path : "<eval>";
+}
+
+REDUCT_API void reduct_error_print(const reduct_error_t* error, FILE* file)
 {
     assert(error != NULL);
 
-    size_t row;
-    size_t column;
-    reduct_error_get_row_column(error, &row, &column);
+    size_t row = 1;
+    size_t column = 1;
+    if (error->reduct != NULL)
+    {
+        reduct_site_get_row_column(error->reduct, error->site, &row, &column);
+    }
 
     const char* typeStr = reduct_error_type_str(error->type);
+    const char* path = reduct_error_get_path(error, error->site);
+    reduct_module_t* module = reduct_error_get_module(error, error->site);
 
-    if (error->path != NULL)
+    if (path != NULL)
     {
-        fprintf(file, "%s:%zu:%zu: %s: %s\n", error->path, row, column, typeStr, error->message);
+        fprintf(file, "%s:%zu:%zu: %s: %s\n", path, row, column, typeStr, error->message);
     }
     else
     {
         fprintf(file, "%s: %s\n", typeStr, error->message);
     }
 
-    if (error->input != NULL)
+    if (module != NULL)
     {
-        reduct_error_print_context(file, error->input, error->inputLength, row, column, error->regionLength,
-            error->index);
+        size_t inputLength = (size_t)(module->end - module->buffer);
+        size_t index = error->site.offset < inputLength ? error->site.offset : inputLength;
+        size_t regionLength = reduct_site_get_length(error->reduct, error->site);
+        if (regionLength == 0)
+        {
+            regionLength = 1;
+        }
+
+        reduct_error_print_context(file, module->buffer, inputLength, row, column, regionLength, index);
     }
     else
     {
         fwrite("\n", 1, 1, file);
     }
 
-    if (error->type == REDUCT_ERROR_TYPE_RUNTIME && error->reduct != NULL && error->frameCount > 0)
+    if (error->type == REDUCT_ERROR_TYPE_RUNTIME && error->frameCount > 0)
     {
         fprintf(file, "\nStack trace:\n");
         for (uint8_t i = 0; i < error->frameCount; i++)
         {
-            reduct_error_frame_t* f = &error->frames[i];
-            const char* fpath = NULL;
-            const char* finput = NULL;
-            size_t fpos = f->modulePos;
-
-            if (f->moduleId != REDUCT_MODULE_ID_NONE)
-            {
-                reduct_module_t* fInput = reduct_module_lookup(error->reduct, f->moduleId);
-                if (fInput != NULL)
-                {
-                    fpath = fInput->path[0] != '\0' ? fInput->path : "<eval>";
-                    finput = fInput->buffer;
-                }
-            }
-            else
-            {
-                fpath = "<native>";
-            }
-
-            size_t frow = 1, fcol = 1;
-            reduct_error_get_row_column_raw(finput, fpos, &frow, &fcol);
-
-            if (fpath != NULL)
-            {
-                fprintf(file, "  at %s:%zu:%zu\n", fpath, frow, fcol);
-            }
-            else
+            reduct_site_t site = error->frames[i];
+            const char* framePath = reduct_error_get_path(error, site);
+            if (framePath == NULL)
             {
                 fprintf(file, "  at <native>\n");
+                continue;
             }
+
+            size_t frameRow = 1;
+            size_t frameColumn = 1;
+            reduct_site_get_row_column(error->reduct, site, &frameRow, &frameColumn);
+            fprintf(file, "  at %s:%zu:%zu\n", framePath, frameRow, frameColumn);
         }
     }
 }
 
-REDUCT_API void reduct_error_get_row_column(reduct_error_t* error, size_t* row, size_t* column)
-{
-    assert(error != NULL);
-    assert(row != NULL);
-    assert(column != NULL);
-
-    reduct_error_get_row_column_raw(error->input, error->index, row, column);
-}
-
-REDUCT_API void reduct_error_set(reduct_error_t* error, const char* path, const char* input, size_t inputLength,
-    size_t regionLength, size_t position, reduct_error_type_t type, const char* message, ...)
+static inline void reduct_error_vformat(reduct_error_t* error, reduct_site_t site, reduct_error_type_t type,
+    const char* message, va_list args)
 {
     assert(error != NULL);
     assert(message != NULL);
 
-    error->path = path;
-    error->input = input;
-    error->inputLength = inputLength;
-    error->regionLength = regionLength;
+    error->site = site;
     error->type = type;
-    error->index = position;
     error->frameCount = 0;
 
-    va_list args;
-    va_start(args, message);
     vsnprintf(error->message, REDUCT_ERROR_MAX_LEN, message, args);
-    va_end(args);
 
     size_t wrote = strlen(error->message);
-    if (wrote == REDUCT_ERROR_MAX_LEN - 1)
+    if (wrote == REDUCT_ERROR_MAX_LEN - 1 && REDUCT_ERROR_MAX_LEN >= 4)
     {
-        if (REDUCT_ERROR_MAX_LEN >= 4)
-        {
-            error->message[REDUCT_ERROR_MAX_LEN - 4] = '.';
-            error->message[REDUCT_ERROR_MAX_LEN - 3] = '.';
-            error->message[REDUCT_ERROR_MAX_LEN - 2] = '.';
-            error->message[REDUCT_ERROR_MAX_LEN - 1] = '\0';
-        }
+        error->message[REDUCT_ERROR_MAX_LEN - 4] = '.';
+        error->message[REDUCT_ERROR_MAX_LEN - 3] = '.';
+        error->message[REDUCT_ERROR_MAX_LEN - 2] = '.';
+        error->message[REDUCT_ERROR_MAX_LEN - 1] = '\0';
     }
 }
 
@@ -325,7 +226,11 @@ REDUCT_API void reduct_error_push(reduct_t* reduct, reduct_error_t* error)
     assert(reduct != NULL);
     assert(error != NULL);
 
+    error->type = REDUCT_ERROR_TYPE_NONE;
     error->reduct = reduct;
+    error->evalFrameCount = reduct->eval.frameCount;
+    error->evalRegCount = reduct->eval.regCount;
+    error->scratchSize = reduct->scratch.size;
     error->prev = reduct->error;
     reduct->error = error;
 }
@@ -334,114 +239,42 @@ REDUCT_API void reduct_error_pop(reduct_t* reduct)
 {
     assert(reduct != NULL);
     assert(reduct->error != NULL);
+
+    if (!REDUCT_ERROR_SUCCESS(reduct->error))
+    {
+        reduct->eval.frameCount = reduct->error->evalFrameCount;
+        reduct->eval.regCount = reduct->error->evalRegCount;
+        reduct->scratch.size = reduct->error->scratchSize;
+    }
+
     reduct->error = reduct->error->prev;
 }
 
-REDUCT_API void reduct_error_get_item_params(reduct_t* reduct, reduct_item_t* item, const char** path,
-    const char** input, size_t* inputLength, size_t* regionLength, size_t* position)
+REDUCT_API REDUCT_NORETURN void reduct_error_raise(reduct_t* reduct, reduct_site_t site, reduct_error_type_t type,
+    const char* message, ...)
 {
-    if (item != NULL && item->moduleId != REDUCT_MODULE_ID_NONE)
-    {
-        reduct_module_t* itemInput = reduct_module_lookup(reduct, item->moduleId);
-        if (itemInput != NULL)
-        {
-            *path = itemInput->path;
-            *input = itemInput->buffer;
-            *inputLength = (size_t)(itemInput->end - itemInput->buffer);
-            *regionLength = reduct_error_get_region_length(itemInput->buffer + item->modulePos, itemInput->end);
-            if (*regionLength == 0)
-            {
-                *regionLength = 1;
-            }
+    assert(reduct != NULL);
+    assert(reduct->error != NULL);
+    assert(message != NULL);
 
-            *position = item->modulePos;
-            return;
-        }
+    if (reduct_site_is_none(site) && reduct->eval.frameCount > 0)
+    {
+        site = reduct_site_from_frame(reduct, reduct->eval.frameCount - 1);
     }
 
-    *path = NULL;
-    *input = NULL;
-    *inputLength = 0;
-    *regionLength = 0;
-    *position = 0;
-}
-
-REDUCT_API void reduct_error_throw_runtime(struct reduct* reduct, const char* message, ...)
-{
-    const char* path = NULL;
-    const char* input = NULL;
-    size_t inputLength = 0;
-    size_t regionLength = 0;
-    size_t modulePos = 0;
-
-    if (reduct != NULL && reduct->eval.frameCount > 0)
-    {
-        assert(reduct->eval.frames != NULL);
-        reduct_eval_frame_t* frame = &reduct->eval.frames[reduct->eval.frameCount - 1];
-        if (frame->closure != NULL && frame->closure->function != NULL)
-        {
-            reduct_function_t* func = frame->closure->function;
-            size_t instIndex = frame->ip > func->insts ? (size_t)(frame->ip - func->insts - 1) : 0;
-            if (instIndex < func->instCount && func->sources != NULL)
-            {
-                reduct_function_inst_source_t* source = &func->sources[instIndex];
-
-                modulePos = source->modulePos;
-                if (source->moduleId != REDUCT_MODULE_ID_NONE)
-                {
-                    reduct_module_t* itemInput = reduct_module_lookup(reduct, source->moduleId);
-                    if (itemInput != NULL)
-                    {
-                        path = itemInput->path;
-                        input = itemInput->buffer;
-                        inputLength = (size_t)(itemInput->end - itemInput->buffer);
-                        regionLength = reduct_error_get_region_length(input + source->modulePos, itemInput->end);
-                        if (regionLength == 0)
-                        {
-                            regionLength = 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
+    reduct_error_t* error = reduct->error;
     va_list args;
     va_start(args, message);
-    char formattedMessage[REDUCT_ERROR_MAX_LEN];
-    vsnprintf(formattedMessage, REDUCT_ERROR_MAX_LEN, message, args);
+    reduct_error_vformat(error, site, type, message, args);
     va_end(args);
 
-    reduct_error_set(reduct->error, path, input, inputLength, regionLength, modulePos, REDUCT_ERROR_TYPE_RUNTIME, "%s",
-        formattedMessage);
-
-    if (reduct != NULL && reduct->eval.frameCount > 0)
+    if (type == REDUCT_ERROR_TYPE_RUNTIME)
     {
-        for (uint32_t i = reduct->eval.frameCount - 1; i > 0; i--)
+        for (size_t i = reduct->eval.frameCount; i > 1 && error->frameCount < REDUCT_ERROR_BACKTRACE_MAX; i--)
         {
-            if (reduct->error->frameCount >= REDUCT_ERROR_BACKTRACE_MAX)
-            {
-                break;
-            }
-
-            reduct_eval_frame_t* btFrame = &reduct->eval.frames[i - 1];
-            if (btFrame->closure == NULL || btFrame->closure->function == NULL)
-            {
-                continue;
-            }
-
-            reduct_function_t* btFunc = btFrame->closure->function;
-            reduct_item_t* btFuncItem = REDUCT_CONTAINER_OF(btFunc, reduct_item_t, function);
-            size_t btInstIndex = btFrame->ip > btFunc->insts ? (size_t)(btFrame->ip - btFunc->insts - 1) : 0;
-            uint32_t btPos = (btInstIndex < btFunc->instCount && btFunc->sources != NULL)
-                ? btFunc->sources[btInstIndex].modulePos
-                : 0;
-
-            reduct->error->frames[reduct->error->frameCount].moduleId = btFuncItem->moduleId;
-            reduct->error->frames[reduct->error->frameCount].modulePos = btPos;
-            reduct->error->frameCount++;
+            error->frames[error->frameCount++] = reduct_site_from_frame(reduct, i - 2);
         }
     }
 
-    longjmp(reduct->error->jmp, true);
+    longjmp(error->jmp, true);
 }

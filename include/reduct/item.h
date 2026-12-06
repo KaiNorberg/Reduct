@@ -9,6 +9,7 @@
 #include <reduct/future.h>
 #include <reduct/list.h>
 #include <reduct/rvsdg.h>
+#include <reduct/site.h>
 #include <reduct/task.h>
 
 /**
@@ -57,8 +58,7 @@ typedef uint8_t reduct_item_flags_t;       ///< Item flags enumeration.
  */
 typedef struct reduct_item
 {
-    uint32_t modulePos;                 ///< The position within the modules buffer that created the item.
-    reduct_module_id_t moduleId;        ///< The ID of the module that created the item.
+    reduct_site_t site;                 ///< The source site the item was created from.
     _Atomic(reduct_item_flags_t) flags; ///< Flags for the item.
     reduct_item_type_t type;            ///< The type of the item.
     union {

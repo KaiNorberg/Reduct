@@ -65,8 +65,7 @@ static inline void reduct_item_init(reduct_item_t* item)
 {
     item->type = REDUCT_ITEM_TYPE_NONE;
     atomic_init(&item->flags, REDUCT_ITEM_FLAG_NONE);
-    item->moduleId = REDUCT_MODULE_ID_NONE;
-    item->modulePos = 0;
+    item->site = REDUCT_SITE_NONE;
 }
 
 static inline reduct_item_t* reduct_item_pop_free_list(reduct_t* reduct)

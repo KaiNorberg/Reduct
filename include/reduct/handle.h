@@ -392,6 +392,22 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 #define REDUCT_HANDLE_TO_ITEM(_handle) ((reduct_item_t*)(void*)(((_handle)._value) & REDUCT_HANDLE_MASK_PTR))
 
 /**
+ * @brief Get the source site of the item a handle refers to.
+ *
+ * @param _handle The handle.
+ * @return The site of the item, or `REDUCT_SITE_NONE`.
+ */
+static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
+{
+    if (!REDUCT_HANDLE_IS_ITEM(_handle))
+    {
+        return REDUCT_SITE_NONE;
+    }
+
+    return REDUCT_HANDLE_TO_ITEM(_handle)->site;
+}
+
+/**
  * @brief Get the atom pointer of a handle.
  *
  * @param _handle Pointer to the handle.
@@ -607,7 +623,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
             : (reduct_handle_compare(_reduct, (_a), (_b)) _op 0))
 
 /**
- * @brief Perform a arithmetic operation on two handles with a fast path for numbers.
+ * @brief Perform an arithmetic operation on two handles with a fast path for numbers.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _a The target handle.
@@ -615,114 +631,74 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
  * @param _c The second handle.
  * @param _op The arithmetic operator, (e.g., +, -, *, etc.)
  */
-#define REDUCT_HANDLE_ARITHMETIC_FAST(_reduct, _a, _b, _c, _op) \
-    do \
-    { \
-        reduct_handle_t _bVal = (_b); \
-        reduct_handle_t _cVal = (_c); \
-        double _bv, _cv; \
-        if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER(_bVal) && REDUCT_HANDLE_IS_NUMBER(_cVal))) \
-        { \
-            _bv = REDUCT_HANDLE_TO_NUMBER(_bVal); \
-            _cv = REDUCT_HANDLE_TO_NUMBER(_cVal); \
-        } \
-        else \
-        { \
-            _bv = reduct_handle_as_number(_reduct, _bVal); \
-            _cv = reduct_handle_as_number(_reduct, _cVal); \
-        } \
-        *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv _op _cv); \
-    } while (0)
+#define REDUCT_HANDLE_ARITHMETIC_FAST(_reduct, _a, _b, _c, _op)                                                        \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        double _bv, _cv;                                                                                               \
+        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv);                                                   \
+        *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv _op _cv);                                                                \
+    } while (0)                                                                                                        \
+
 
 /**
  * @brief Perform a division operation on two handles with a fast path for numbers.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _a The target handle.
- * @param _b The first handle.
- * @param _c The second handle.
+ * @param _b The dividend handle.
+ * @param _c The divisor handle.
  */
-#define REDUCT_HANDLE_DIV_FAST(_reduct, _a, _b, _c) \
-    do \
-    { \
-        reduct_handle_t _bVal = (_b); \
-        reduct_handle_t _cVal = (_c); \
-        double _bv, _cv; \
-        if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER(_bVal) && REDUCT_HANDLE_IS_NUMBER(_cVal))) \
-        { \
-            _bv = REDUCT_HANDLE_TO_NUMBER(_bVal); \
-            _cv = REDUCT_HANDLE_TO_NUMBER(_cVal); \
-        } \
-        else \
-        { \
-            _bv = reduct_handle_as_number(_reduct, _bVal); \
-            _cv = reduct_handle_as_number(_reduct, _cVal); \
-        } \
-        if (REDUCT_UNLIKELY(_cv == 0.0)) \
-        { \
-            REDUCT_ERROR_THROW(_reduct, "division by zero"); \
-        } \
-        *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv / _cv); \
-    } while (0)
+#define REDUCT_HANDLE_DIV_FAST(_reduct, _a, _b, _c)                                                                    \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        double _bv, _cv;                                                                                               \
+        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv);                                                   \
+        if (REDUCT_UNLIKELY(_cv == 0.0))                                                                               \
+        {                                                                                                              \
+            REDUCT_ERROR_THROW(_reduct, "division by zero");                                                           \
+        }                                                                                                              \
+        *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv / _cv);                                                                  \
+    } while (0)                                                                                                        \
+
 
 /**
- * @brief Perform a modulo operation on two handles.
+ * @brief Perform a modulo operation on two handles with a fast path for numbers.
+ *
+ * @param _reduct Pointer to the Reduct structure.
+ * @param _a The target handle.
+ * @param _b The dividend handle.
+ * @param _c The divisor handle.
+ */
+#define REDUCT_HANDLE_MOD_FAST(_reduct, _a, _b, _c)                                                                    \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        double _bv, _cv;                                                                                               \
+        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv);                                                   \
+        if (REDUCT_UNLIKELY(_cv == 0.0))                                                                               \
+        {                                                                                                              \
+            REDUCT_ERROR_THROW(_reduct, "division by zero");                                                           \
+        }                                                                                                              \
+        *(_a) = REDUCT_HANDLE_FROM_NUMBER(fmod(_bv, _cv));                                                             \
+    } while (0)                                                                                                        \
+
+
+/**
+ * @brief Perform a bitwise operation on two handles with a fast path for numbers.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _a The target handle.
  * @param _b The first handle.
  * @param _c The second handle.
- */
-#define REDUCT_HANDLE_MOD_FAST(_reduct, _a, _b, _c) \
-    do \
-    { \
-        reduct_handle_t _bVal = (_b); \
-        reduct_handle_t _cVal = (_c); \
-        double _bv, _cv; \
-        if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER(_bVal) && REDUCT_HANDLE_IS_NUMBER(_cVal))) \
-        { \
-            _bv = REDUCT_HANDLE_TO_NUMBER(_bVal); \
-            _cv = REDUCT_HANDLE_TO_NUMBER(_cVal); \
-        } \
-        else \
-        { \
-            _bv = reduct_handle_as_number(_reduct, _bVal); \
-            _cv = reduct_handle_as_number(_reduct, _cVal); \
-        } \
-        if (REDUCT_UNLIKELY(_cv == 0.0)) \
-        { \
-            REDUCT_ERROR_THROW(_reduct, "division by zero"); \
-        } \
-        *(_a) = REDUCT_HANDLE_FROM_NUMBER(fmod(_bv, _cv)); \
-    } while (0)
-
-/**
- * @brief Perform a bitwise operation on two handles.
- *
- * @param _reduct Pointer to the Reduct structure.
- * @param _a The target handle.
- * @param _b The first handle.
- * @param _c The second handle
  * @param _op The bitwise operator, (e.g., &, |, ^, etc.)
  */
-#define REDUCT_HANDLE_BITWISE_FAST(_reduct, _a, _b, _c, _op) \
-    do \
-    { \
-        reduct_handle_t _bVal = (_b); \
-        reduct_handle_t _cVal = (_c); \
-        double _bv, _cv; \
-        if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER(_bVal) && REDUCT_HANDLE_IS_NUMBER(_cVal))) \
-        { \
-            _bv = REDUCT_HANDLE_TO_NUMBER(_bVal); \
-            _cv = REDUCT_HANDLE_TO_NUMBER(_cVal); \
-        } \
-        else \
-        { \
-            _bv = reduct_handle_as_number(_reduct, _bVal); \
-            _cv = reduct_handle_as_number(_reduct, _cVal); \
-        } \
-        *(_a) = REDUCT_HANDLE_FROM_NUMBER((double)((int64_t)_bv _op(int64_t) _cv)); \
-    } while (0)
+#define REDUCT_HANDLE_BITWISE_FAST(_reduct, _a, _b, _c, _op)                                                           \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        double _bv, _cv;                                                                                               \
+        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv);                                                   \
+        *(_a) = REDUCT_HANDLE_FROM_NUMBER((double)((int64_t)_bv _op(int64_t)_cv));                                     \
+    } while (0)                                                                                                        \
+
 
 /**
  * @brief Check if a handle is truthy.
@@ -853,6 +829,29 @@ static inline REDUCT_ALWAYS_INLINE double reduct_handle_as_number(struct reduct*
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_ATOM(handle), "expected atom");
     reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
     return reduct_atom_as_number(reduct, atom);
+}
+
+/**
+ * @brief In an optimized fashion, convert two handles into numbers for an arithmetic operation.
+ *
+ * @param reduct Pointer to the Reduct structure.
+ * @param a The first handle.
+ * @param b The second handle.
+ * @param aNum Output for the numeric value of `a`.
+ * @param bNum Output for the numeric value of `b`.
+ */
+static inline REDUCT_ALWAYS_INLINE void reduct_handle_as_numbers(struct reduct* reduct, reduct_handle_t a,
+    reduct_handle_t b, double* aNum, double* bNum)
+{
+    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER(a) && REDUCT_HANDLE_IS_NUMBER(b)))
+    {
+        *aNum = REDUCT_HANDLE_TO_NUMBER(a);
+        *bNum = REDUCT_HANDLE_TO_NUMBER(b);
+        return;
+    }
+
+    *aNum = reduct_handle_as_number(reduct, a);
+    *bNum = reduct_handle_as_number(reduct, b);
 }
 
 /**

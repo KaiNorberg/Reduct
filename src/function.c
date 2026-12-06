@@ -39,8 +39,7 @@ REDUCT_API void reduct_function_grow(reduct_t* reduct, reduct_function_t* func)
 
     size_t newCapacity = func->instCapacity == 0 ? 16 : func->instCapacity * 2;
     reduct_inst_t* newInsts = (reduct_inst_t*)realloc(func->insts, newCapacity * sizeof(reduct_inst_t));
-    reduct_function_inst_source_t* newSources =
-        (reduct_function_inst_source_t*)realloc(func->sources, newCapacity * sizeof(reduct_function_inst_source_t));
+    reduct_site_t* newSources = (reduct_site_t*)realloc(func->sources, newCapacity * sizeof(reduct_site_t));
     if (newInsts == NULL || newSources == NULL)
     {
         REDUCT_ERROR_INTERNAL(reduct, "out of memory");

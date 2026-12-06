@@ -330,7 +330,11 @@ label_list:
 {
     DECODE_A();
     DECODE_B();
-    r[a] = REDUCT_HANDLE_CREATE_HANDLES(reduct, b, &r[a]);
+    reduct_handle_t listHandle = REDUCT_HANDLE_CREATE_HANDLES(reduct, b, &r[a]);
+
+    REDUCT_HANDLE_TO_ITEM(listHandle)->site = reduct_function_get_site(frame->closure->function, ip);
+
+    r[a] = listHandle;
     DISPATCH();
 }
 label_jmp:

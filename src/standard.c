@@ -63,9 +63,6 @@ REDUCT_API reduct_handle_t reduct_try(reduct_t* reduct, reduct_handle_t callable
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(reduct, catchFn), "try: expected callable, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(catchFn));
 
-    size_t savedFrameCount = reduct->eval.frameCount;
-    size_t savedRegCount = reduct->eval.regCount;
-
     reduct_error_t error = REDUCT_ERROR();
     reduct_handle_t result = REDUCT_HANDLE_NIL(reduct);
 
@@ -78,9 +75,6 @@ REDUCT_API reduct_handle_t reduct_try(reduct_t* reduct, reduct_handle_t callable
     {
         return result;
     }
-
-    reduct->eval.frameCount = savedFrameCount;
-    reduct->eval.regCount = savedRegCount;
 
     reduct_handle_t msg = REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_copy(reduct, error.message, strlen(error.message)));
     return reduct_eval_call(reduct, catchFn, 1, &msg);
@@ -2892,7 +2886,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
         static reduct_native_t natives[] = {
             {"world!", reduct_stdlib_world, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_ERROR)
     {
@@ -2901,7 +2895,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
             {"throw!", reduct_stdlib_throw, NULL},
             {"try", reduct_stdlib_try, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_HIGHER_ORDER)
     {
@@ -2915,7 +2909,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
             {"sort", reduct_stdlib_sort, NULL},
             {"find", reduct_stdlib_find, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_SEQUENCES)
     {
@@ -2952,7 +2946,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
             {"explode", reduct_stdlib_explode, NULL},
             {"implode", reduct_stdlib_implode, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_STRING)
     {
@@ -2965,7 +2959,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
             {"lower", reduct_stdlib_lower, NULL},
             {"trim", reduct_stdlib_trim, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_INTROSPECTION)
     {
@@ -2981,14 +2975,14 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
             {"exact==", reduct_stdlib_exact_eq, NULL},
             {"exact!=", reduct_stdlib_exact_neq, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_TYPE_CASTING)
     {
         static reduct_native_t natives[] = {
             {"number", reduct_stdlib_number, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_SYSTEM)
     {
@@ -3010,7 +3004,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
             {"env!", reduct_stdlib_env, NULL},
             {"args!", reduct_stdlib_args, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_MATH)
     {
@@ -3042,6 +3036,6 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
             {"rand!", reduct_stdlib_rand, NULL},
             {"seed!", reduct_stdlib_seed, NULL},
         };
-        reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
 }

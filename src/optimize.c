@@ -103,6 +103,12 @@ static bool reduct_optimize_node_is_pure(reduct_t* reduct, reduct_rvsdg_node_t* 
     return true;
 }
 
+static inline void reduct_optimize_inherit_site(reduct_rvsdg_node_t* node, reduct_rvsdg_node_t* from)
+{
+    REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode)->site =
+        REDUCT_CONTAINER_OF(from, reduct_item_t, rvsdgNode)->site;
+}
+
 static bool reduct_optimize_constant_folding(reduct_t* reduct, reduct_rvsdg_node_t* node)
 {
     assert(reduct != NULL);
@@ -151,32 +157,44 @@ static bool reduct_optimize_constant_folding(reduct_t* reduct, reduct_rvsdg_node
         args[i] = resolved->node->constant;
     }
 
-    reduct_handle_t result;
-    if (REDUCT_OPCODE_IS_CALL(node->opcode) && node->inputCount > 0)
-    {
-        reduct_atom_t* atom = reduct_handle_as_atom(reduct, args[0]);
-        if (!reduct_atom_is_native(reduct, atom))
-        {
-            REDUCT_SCRATCH_PUT(reduct, args);
-            return false;
-        }
+    reduct_handle_t result = REDUCT_HANDLE_NIL(reduct);
+    reduct_error_t error = REDUCT_ERROR();
 
-        result = atom->native(reduct, node->inputCount - 1, &args[1]);
-    }
-    else
+    REDUCT_ERROR_TRY(reduct, &error)
     {
-        reduct_native_fn nativeFn = reduct_builder_get_opcode_native(node->opcode);
-        if (nativeFn == NULL)
+        if (REDUCT_OPCODE_IS_CALL(node->opcode) && node->inputCount > 0)
         {
-            REDUCT_SCRATCH_PUT(reduct, args);
-            return false;
-        }
+            reduct_atom_t* atom = reduct_handle_as_atom(reduct, args[0]);
+            if (!reduct_atom_is_native(reduct, atom))
+            {
+                REDUCT_SCRATCH_PUT(reduct, args);
+                return false;
+            }
 
-        result = nativeFn(reduct, node->inputCount, args);
+            result = atom->native(reduct, node->inputCount - 1, &args[1]);
+        }
+        else
+        {
+            reduct_native_fn nativeFn = reduct_builder_get_opcode_native(node->opcode);
+            if (nativeFn == NULL)
+            {
+                REDUCT_SCRATCH_PUT(reduct, args);
+                return false;
+            }
+
+            result = nativeFn(reduct, node->inputCount, args);
+        }
     }
     REDUCT_SCRATCH_PUT(reduct, args);
 
+    if (!REDUCT_ERROR_SUCCESS(&error))
+    {
+        reduct_error_raise(reduct, reduct_site_from_item(REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode)),
+            error.type, "%s", error.message);
+    }
+
     reduct_rvsdg_node_t* resultNode = reduct_rvsdg_node_new_simple_constant(reduct, node->parent, result);
+    reduct_optimize_inherit_site(resultNode, node);
     reduct_rvsdg_origin_redirect_users(node->output, resultNode->output);
 
     return true;
@@ -202,6 +220,7 @@ static void reduct_optimize_clone_node_structure(reduct_t* reduct, reduct_rvsdg_
     reduct_rvsdg_node_t* newNode = reduct_rvsdg_node_new(reduct);
     newNode->type = oldNode->type;
     newNode->flags = oldNode->flags;
+    reduct_optimize_inherit_site(newNode, oldNode);
 
     if (newParentRegion != NULL)
     {

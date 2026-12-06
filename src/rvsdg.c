@@ -551,7 +551,7 @@ static const reduct_rvsdg_node_info_t rvsdgNodeInfoTable[] = {
 
 REDUCT_API const reduct_rvsdg_node_info_t* reduct_rvsdg_node_get_info(reduct_rvsdg_node_type_t type)
 {
-    if (REDUCT_UNLIKELY(type >= sizeof(rvsdgNodeInfoTable) / sizeof(reduct_rvsdg_node_info_t)))
+    if (REDUCT_UNLIKELY(type >= REDUCT_ARRAY_SIZE(rvsdgNodeInfoTable)))
     {
         return &rvsdgNodeInfoTable[REDUCT_RVSDG_NODE_TYPE_INVALID];
     }

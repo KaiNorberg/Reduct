@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(reduct VERSION 4.3.0 LANGUAGES C)
+project(reduct VERSION 4.4.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -64,6 +64,7 @@ set(REDUCT_SOURCES
     src/parse.c
     src/schema.c
     src/scratch.c
+    src/site.c
     src/standard.c
     src/stringify.c
     src/rvsdg.c

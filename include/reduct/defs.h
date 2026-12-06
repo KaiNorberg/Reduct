@@ -7,7 +7,6 @@
 struct reduct;
 struct reduct_list;
 struct reduct_builder;
-struct reduct_list;
 
 #if defined(_WIN32) || defined(__CYGWIN__)
 #ifdef REDUCT_BUILD_LIB
@@ -67,6 +66,13 @@ typedef void* reduct_lib_t;
 #define REDUCT_LERP(_a, _b, _t) ((_a) + ((_b) - (_a)) * (_t))
 
 #define REDUCT_UNUSED(_x) ((void)(_x))
+
+/**
+ * @brief Get the number of elements in a static array.
+ *
+ * @param _array The array.
+ */
+#define REDUCT_ARRAY_SIZE(_array) (sizeof(_array) / sizeof((_array)[0]))
 
 /**
  * @brief PI constant.

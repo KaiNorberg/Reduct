@@ -198,7 +198,7 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
  * @param _schema A static array of `reduct_schema_t`.
  */
 #define REDUCT_SCHEMA_NEW(_reduct, _schema) \
-    reduct_schema_new((_reduct), sizeof(_schema) / sizeof((_schema)[0]), (_schema))
+    reduct_schema_new((_reduct), REDUCT_ARRAY_SIZE(_schema), (_schema))
 
 /**
  * @brief Helper macro to define a schema field.
@@ -249,7 +249,7 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
     { \
         (_key), offsetof(_struct, _member), sizeof(((_struct*)0)->_member), REDUCT_SCHEMA_TYPE_ENUM, \
         { \
-            .enumeration = {(_entries), sizeof(_entries) / sizeof((_entries)[0]) } \
+            .enumeration = {(_entries), REDUCT_ARRAY_SIZE(_entries) } \
         } \
     }
 

@@ -62,23 +62,31 @@ REDUCT_API void reduct_scratch_local_deinit(reduct_scratch_local_t* local);
  * @param _type The type of the elements.
  * @param _length The number of elements of `_type` to reserve memory for.
  */
-#define REDUCT_SCRATCH_GET(_reduct, _name, _type, _length) \
-    _type* _name = NULL; \
-    do \
-    { \
-        size_t _needed = (_length) * sizeof(_type); \
-        if ((_reduct)->scratch.size >= REDUCT_SCRATCH_MAX) \
-        { \
-            REDUCT_ERROR_INTERNAL(_reduct, "scratch buffer overflow"); \
-        } \
-        reduct_scratch_t* _s = &(_reduct)->scratch.buffers[(_reduct)->scratch.size++]; \
-        _s->buffer = malloc(_needed); \
-        if (_s->buffer == NULL) \
-        { \
-            REDUCT_ERROR_INTERNAL(_reduct, "out of memory"); \
-        } \
-        _s->length = _needed; \
-        _name = (_type*)_s->buffer; \
+#define REDUCT_SCRATCH_GET(_reduct, _name, _type, _length)                                                             \
+    _type* _name = NULL;                                                                                               \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        size_t _needed = (_length) * sizeof(_type);                                                                    \
+        if (_needed == 0)                                                                                              \
+        {                                                                                                              \
+            _needed = 1;                                                                                               \
+        }                                                                                                              \
+        if ((_reduct)->scratch.size >= REDUCT_SCRATCH_MAX)                                                             \
+        {                                                                                                              \
+            REDUCT_ERROR_INTERNAL(_reduct, "scratch buffer overflow");                                                 \
+        }                                                                                                              \
+        reduct_scratch_t* _s = &(_reduct)->scratch.buffers[(_reduct)->scratch.size++];                                 \
+        if (_s->length < _needed)                                                                                      \
+        {                                                                                                              \
+            char* _grown = realloc(_s->buffer, _needed);                                                               \
+            if (_grown == NULL)                                                                                        \
+            {                                                                                                          \
+                REDUCT_ERROR_INTERNAL(_reduct, "out of memory");                                                       \
+            }                                                                                                          \
+            _s->buffer = _grown;                                                                                       \
+            _s->length = _needed;                                                                                      \
+        }                                                                                                              \
+        _name = (_type*)_s->buffer;                                                                                    \
     } while (0)
 
 /**
@@ -89,35 +97,40 @@ REDUCT_API void reduct_scratch_local_deinit(reduct_scratch_local_t* local);
  * @param _type The type of the elements.
  * @param _length The number of elements of `_type` to reserve memory for.
  */
-#define REDUCT_SCRATCH_GROW(_reduct, _name, _type, _length) \
-    do \
-    { \
-        size_t _needed = (_length) * sizeof(_type); \
-        reduct_scratch_t* _s = &(_reduct)->scratch.buffers[(_reduct)->scratch.size - 1]; \
-        _s->buffer = realloc(_s->buffer, _needed); \
-        if (_s->buffer == NULL) \
-        { \
-            REDUCT_ERROR_INTERNAL(_reduct, "out of memory"); \
-        } \
-        _s->length = _needed; \
-        _name = (_type*)_s->buffer; \
+#define REDUCT_SCRATCH_GROW(_reduct, _name, _type, _length)                                                            \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        size_t _needed = (_length) * sizeof(_type);                                                                    \
+        if (_needed == 0)                                                                                              \
+        {                                                                                                              \
+            _needed = 1;                                                                                               \
+        }                                                                                                              \
+        reduct_scratch_t* _s = &(_reduct)->scratch.buffers[(_reduct)->scratch.size - 1];                               \
+        if (_s->length < _needed)                                                                                      \
+        {                                                                                                              \
+            char* _grown = realloc(_s->buffer, _needed);                                                               \
+            if (_grown == NULL)                                                                                        \
+            {                                                                                                          \
+                REDUCT_ERROR_INTERNAL(_reduct, "out of memory");                                                       \
+            }                                                                                                          \
+            _s->buffer = _grown;                                                                                       \
+            _s->length = _needed;                                                                                      \
+        }                                                                                                              \
+        _name = (_type*)_s->buffer;                                                                                    \
     } while (0)
 
 /**
- * @brief Free a scratch buffer, the current buffer must be the last one allocated.
+ * @brief Release a scratch buffer, the current buffer must be the last one allocated.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _name The name of the buffer pointer.
  */
-#define REDUCT_SCRATCH_PUT(_reduct, _name) \
-    do \
-    { \
-        assert((_reduct)->scratch.size > 0); \
-        reduct_scratch_t* _s = &(_reduct)->scratch.buffers[--(_reduct)->scratch.size]; \
-        free(_s->buffer); \
-        _s->buffer = NULL; \
-        _s->length = 0; \
-        _name = NULL; \
+#define REDUCT_SCRATCH_PUT(_reduct, _name)                                                                             \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        assert((_reduct)->scratch.size > 0);                                                                           \
+        (_reduct)->scratch.size--;                                                                                     \
+        _name = NULL;                                                                                                  \
     } while (0)
 
 /** @} */

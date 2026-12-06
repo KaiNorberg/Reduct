@@ -14,6 +14,14 @@ typedef struct
     reduct_module_t* module;
 } reduct_parse_ctx_t;
 
+static inline reduct_site_t reduct_parse_site(reduct_parse_ctx_t* ctx, const char* ptr)
+{
+    return (reduct_site_t){.offset = (uint32_t)(ptr - ctx->module->buffer), .moduleId = ctx->module->id};
+}
+
+#define REDUCT_PARSE_ERROR(_ctx, _ptr, ...)                                                                            \
+    reduct_error_raise((_ctx)->reduct, reduct_parse_site((_ctx), (_ptr)), REDUCT_ERROR_TYPE_SYNTAX, __VA_ARGS__)
+
 static reduct_handle_t reduct_parse_expression(reduct_parse_ctx_t* ctx);
 static inline reduct_list_t* reduct_parse_list(reduct_parse_ctx_t* ctx, char expectedClose, size_t position);
 static inline reduct_atom_t* reduct_parse_quoted_atom(reduct_parse_ctx_t* ctx);
@@ -62,15 +70,14 @@ static reduct_handle_t reduct_parse_dot_finalize(reduct_parse_ctx_t* ctx, reduct
     if (REDUCT_HANDLE_IS_NIL(target))
     {
         reduct_item_t* pathItem = REDUCT_CONTAINER_OF(path, reduct_item_t, list);
-        REDUCT_ERROR_SYNTAX(ctx->reduct->error, ctx->module, ctx->module->buffer + pathItem->modulePos,
+        REDUCT_PARSE_ERROR(ctx, ctx->module->buffer + pathItem->site.offset,
             "dot notation: missing target");
     }
 
     reduct_list_t* wrapper = reduct_list_new(ctx->reduct, 3);
     reduct_item_t* wrapperItem = REDUCT_CONTAINER_OF(wrapper, reduct_item_t, list);
     reduct_item_t* pathItem = REDUCT_CONTAINER_OF(path, reduct_item_t, list);
-    wrapperItem->moduleId = pathItem->moduleId;
-    wrapperItem->modulePos = pathItem->modulePos;
+    wrapperItem->site = pathItem->site;
 
     wrapper->handles[0] = REDUCT_HANDLE_CREATE_SYMBOL(ctx->reduct, "get-in");
     wrapper->handles[1] = target;
@@ -339,8 +346,8 @@ static reduct_parse_precedence_t reduct_parse_get_precedence(reduct_parse_ctx_t*
         break;
     }
 
-    const char* ptr = ctx->module->buffer + REDUCT_CONTAINER_OF(atom, reduct_item_t, atom)->modulePos;
-    REDUCT_ERROR_SYNTAX(ctx->reduct->error, ctx->module, ptr, "unexpected operator '%.*s'", (int)atom->length,
+    const char* ptr = ctx->module->buffer + REDUCT_CONTAINER_OF(atom, reduct_item_t, atom)->site.offset;
+    REDUCT_PARSE_ERROR(ctx, ptr, "unexpected operator '%.*s'", (int)atom->length,
         atom->string);
 }
 
@@ -385,7 +392,7 @@ static reduct_handle_t reduct_parse_infix_transform_recursive(reduct_parse_ctx_t
         {
             reduct_atom_t* opAtom = reduct_parse_get_operator_atom(ctx, op, false);
             reduct_item_t* opItem = REDUCT_HANDLE_TO_ITEM(op);
-            REDUCT_ERROR_SYNTAX(ctx->reduct->error, ctx->module, ctx->module->buffer + opItem->modulePos,
+            REDUCT_PARSE_ERROR(ctx, ctx->module->buffer + opItem->site.offset,
                 "infix operator '%.*s' missing right operand", (int)opAtom->length, opAtom->string);
         }
 
@@ -442,15 +449,14 @@ static inline reduct_atom_t* reduct_parse_quoted_atom(reduct_parse_ctx_t* ctx)
 
     if (ctx->ptr >= ctx->module->end)
     {
-        REDUCT_ERROR_SYNTAX(ctx->reduct->error, ctx->module, start, "unexpected end of file, missing '\"'");
+        REDUCT_PARSE_ERROR(ctx, start, "unexpected end of file, missing '\"'");
     }
 
     size_t len = (size_t)(ctx->ptr - start);
     reduct_atom_t* atom = reduct_atom_lookup(ctx->reduct, start, len, REDUCT_ATOM_LOOKUP_QUOTED);
 
     reduct_item_t* item = REDUCT_CONTAINER_OF(atom, reduct_item_t, atom);
-    item->moduleId = ctx->module->id;
-    item->modulePos = (size_t)(start - ctx->module->buffer);
+    item->site = (reduct_site_t){.offset = (uint32_t)(start - ctx->module->buffer), .moduleId = ctx->module->id};
 
     if (*ctx->ptr == '"')
     {
@@ -474,14 +480,13 @@ static inline reduct_atom_t* reduct_parse_unquoted_atom(reduct_parse_ctx_t* ctx)
 
     if (len == 0)
     {
-        REDUCT_ERROR_SYNTAX(ctx->reduct->error, ctx->module, ctx->ptr, "unexpected character '%c'", *ctx->ptr);
+        REDUCT_PARSE_ERROR(ctx, ctx->ptr, "unexpected character '%c'", *ctx->ptr);
     }
 
     reduct_atom_t* atom = reduct_atom_lookup(ctx->reduct, start, len, REDUCT_ATOM_LOOKUP_NONE);
 
     reduct_item_t* item = REDUCT_CONTAINER_OF(atom, reduct_item_t, atom);
-    item->moduleId = ctx->module->id;
-    item->modulePos = (size_t)(start - ctx->module->buffer);
+    item->site = (reduct_site_t){.offset = (uint32_t)(start - ctx->module->buffer), .moduleId = ctx->module->id};
 
     return atom;
 }
@@ -493,7 +498,7 @@ static inline reduct_list_t* reduct_parse_list(reduct_parse_ctx_t* ctx, char exp
 
     if (ctx->ptr >= ctx->module->end)
     {
-        REDUCT_ERROR_SYNTAX(ctx->reduct->error, ctx->module, ctx->ptr, "unexpected end of file");
+        REDUCT_PARSE_ERROR(ctx, ctx->ptr, "unexpected end of file");
     }
 
     while (1)
@@ -506,7 +511,7 @@ static inline reduct_list_t* reduct_parse_list(reduct_parse_ctx_t* ctx, char exp
                 break;
             }
 
-            REDUCT_ERROR_SYNTAX(ctx->reduct->error, ctx->module, ctx->ptr, "unexpected end of file, missing '%c'",
+            REDUCT_PARSE_ERROR(ctx, ctx->ptr, "unexpected end of file, missing '%c'",
                 expectedClose);
         }
 
@@ -522,8 +527,7 @@ static inline reduct_list_t* reduct_parse_list(reduct_parse_ctx_t* ctx, char exp
 
     reduct_list_t* list = reduct_list_new_handles(ctx->reduct, count, handles);
     reduct_item_t* listItem = REDUCT_CONTAINER_OF(list, reduct_item_t, list);
-    listItem->moduleId = ctx->module->id;
-    listItem->modulePos = position;
+    listItem->site = (reduct_site_t){.offset = (uint32_t)position, .moduleId = ctx->module->id};
 
     REDUCT_SCRATCH_PUT(ctx->reduct, handles);
     return list;
@@ -556,8 +560,7 @@ static inline reduct_handle_t reduct_parse_input(reduct_t* reduct, reduct_module
 
     reduct_list_t* wrapper = reduct_list_new(reduct, list->length + 1);
     reduct_item_t* wrapperItem = REDUCT_CONTAINER_OF(wrapper, reduct_item_t, list);
-    wrapperItem->moduleId = module->id;
-    wrapperItem->modulePos = 0;
+    wrapperItem->site = (reduct_site_t){.offset = 0, .moduleId = module->id};
 
     wrapper->handles[0] = REDUCT_HANDLE_CREATE_SYMBOL(reduct, "do");
     memcpy(wrapper->handles + 1, list->handles, list->length * sizeof(reduct_handle_t));

@@ -16,6 +16,7 @@
 #include <reduct/optimize.h>
 #include <reduct/parse.h>
 #include <reduct/rvsdg.h>
+#include <reduct/site.h>
 #include <reduct/standard.h>
 #include <reduct/stringify.h>
 

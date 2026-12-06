@@ -83,7 +83,8 @@ static void reduct_emitter_init(reduct_emitter_t* emitter, reduct_t* reduct, red
     {
         emitter->phiNode = node->parent->parent;
     }
-    emitter->lastItem = NULL;
+
+    emitter->lastItem = REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode);
 }
 
 static void reduct_emitter_deinit(reduct_emitter_t* emitter)
@@ -350,9 +351,7 @@ static reduct_reg_t reduct_emitter_expr_flush(reduct_emitter_t* emitter, reduct_
 static void reduct_emit_inst(reduct_emitter_t* emitter, reduct_inst_t inst)
 {
     assert(emitter != NULL);
-    uint32_t modulePos = emitter->lastItem != NULL ? emitter->lastItem->modulePos : 0;
-    reduct_module_id_t moduleId = emitter->lastItem != NULL ? emitter->lastItem->moduleId : REDUCT_MODULE_ID_NONE;
-    reduct_function_emit(emitter->reduct, emitter->function, inst, modulePos, moduleId);
+    reduct_function_emit(emitter->reduct, emitter->function, inst, reduct_site_from_item(emitter->lastItem));
 }
 
 static void reduct_emit_inst_abc(reduct_emitter_t* emitter, reduct_opcode_t opcode, uint32_t a, uint32_t b,
@@ -870,6 +869,13 @@ static reduct_emitter_expr_t reduct_emit_node(reduct_emitter_t* emitter, reduct_
     assert(emitter != NULL);
     assert(node != NULL);
 
+    reduct_item_t* previousItem = emitter->lastItem;
+    reduct_item_t* nodeItem = REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode);
+    if (!reduct_site_is_none(nodeItem->site))
+    {
+        emitter->lastItem = nodeItem;
+    }
+
     reduct_emitter_expr_t result;
     switch (node->type)
     {
@@ -902,6 +908,7 @@ static reduct_emitter_expr_t reduct_emit_node(reduct_emitter_t* emitter, reduct_
         REDUCT_ERROR_THROW(emitter->reduct, "unsupported node type %d", node->type);
     }
 
+    emitter->lastItem = previousItem;
     return result;
 }
 
@@ -979,7 +986,7 @@ static reduct_emitter_expr_t reduct_emit_origin(reduct_emitter_t* emitter, reduc
 
     reduct_item_t* previousItem = emitter->lastItem;
     reduct_item_t* item = REDUCT_CONTAINER_OF(origin, reduct_item_t, rvsdgOrigin);
-    if (item->moduleId != REDUCT_MODULE_ID_NONE)
+    if (!reduct_site_is_none(item->site))
     {
         emitter->lastItem = item;
     }
@@ -1031,8 +1038,7 @@ static reduct_function_t* reduct_emit_function(reduct_t* reduct, reduct_rvsdg_no
     reduct_function_t* function = reduct_function_new(reduct);
     reduct_item_t* functionItem = REDUCT_CONTAINER_OF(function, reduct_item_t, function);
     reduct_item_t* lambdaItem = REDUCT_CONTAINER_OF(lambda, reduct_item_t, rvsdgNode);
-    functionItem->moduleId = lambdaItem->moduleId;
-    functionItem->modulePos = lambdaItem->modulePos;
+    functionItem->site = lambdaItem->site;
     if (lambda->flags & REDUCT_RVSDG_NODE_FLAGS_LAMBDA_VARIADIC)
     {
         function->flags |= REDUCT_FUNCTION_FLAG_VARIADIC;

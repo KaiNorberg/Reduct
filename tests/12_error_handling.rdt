@@ -4,9 +4,27 @@
     (lambda (msg) (concat "caught: " msg))
 ))
 
+(def unwind (lambda (n)
+    (if (== n 0)
+        (throw! "bottom")
+        (try (lambda () (unwind (- n 1)))
+             (lambda (err) n))
+    )
+))
+
+(def repeat-unwind (lambda (n)
+    (if (== n 0) 0 (+ (unwind 20) (repeat-unwind (- n 1))))
+))
+
+(def sum-to (lambda (n) (if (== n 0) 0 (+ n (sum-to (- n 1))))))
+
 (-> (world!)
     (assert! (== (try (lambda () (+ 1 2)) (lambda (err) "fail")) 3) "try should return result of callable if no error")
     (assert! (== (try (lambda () (throw! "error message")) (lambda (err) err)) "error message") "try should catch throw and return error message to handler")
 
     (assert! (== result "caught: assertion failed") "try should catch failed assert!")
+
+    (assert! (== (unwind 20) 1) "try should catch an error thrown from a deeply nested call")
+    (assert! (== (repeat-unwind 100) 100) "the evaluator should be restored after every caught error")
+    (assert! (== (sum-to 100) 5050) "recursion should work after errors have been caught")
 )

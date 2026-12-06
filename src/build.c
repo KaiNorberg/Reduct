@@ -33,6 +33,29 @@ typedef struct reduct_builder
     reduct_atom_t* falseAtom;
 } reduct_builder_t;
 
+#define REDUCT_BUILD_ERROR(_builder, _handle, ...)                                                                     \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        reduct_site_t __site = reduct_handle_get_site(_handle);                                                        \
+        if (reduct_site_is_none(__site))                                                                               \
+        {                                                                                                              \
+            __site = reduct_site_from_item((_builder)->lastItem);                                                      \
+        }                                                                                                              \
+        reduct_error_raise((_builder)->reduct, __site, REDUCT_ERROR_TYPE_COMPILE, __VA_ARGS__);                        \
+    } while (0)
+
+#define REDUCT_BUILD_ERROR_LAST(_builder, ...)                                                                         \
+    REDUCT_BUILD_ERROR((_builder), REDUCT_HANDLE_FROM_ITEM((_builder)->lastItem), __VA_ARGS__)
+
+#define REDUCT_BUILD_ERROR_ASSERT(_builder, _expr, ...)                                                                \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (REDUCT_UNLIKELY(!(_expr)))                                                                                 \
+        {                                                                                                              \
+            REDUCT_BUILD_ERROR_LAST((_builder), __VA_ARGS__);                                                          \
+        }                                                                                                              \
+    } while (0)
+
 #define REDUCT_BUILDER_RESOLVE_ORIGIN_MAX_DEPTH 128
 
 static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, reduct_handle_t handle);
@@ -60,7 +83,7 @@ static inline reduct_builder_local_t* reduct_builder_add_local_to_scope(reduct_b
 
     if (scope->localAmount == REDUCT_REGISTER_MAX)
     {
-        REDUCT_ERROR_COMPILE_LAST(builder, "too many local variables in scope, limit is %d", REDUCT_REGISTER_MAX);
+        REDUCT_BUILD_ERROR_LAST(builder, "too many local variables in scope, limit is %d", REDUCT_REGISTER_MAX);
     }
 
     reduct_builder_local_t* local = &scope->locals[scope->localAmount++];
@@ -193,7 +216,7 @@ static reduct_builder_local_t* reduct_builder_resolve_local(reduct_builder_t* bu
 static reduct_rvsdg_origin_t* reduct_build_variadic_op(reduct_builder_t* builder, reduct_list_t* list,
     reduct_opcode_t op)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length >= 2, "operator: expected at least 1 argument");
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length >= 2, "operator: expected at least 1 argument");
     reduct_rvsdg_origin_t* acc = reduct_build_handle(builder, list->handles[1]);
 
     if (list->length == 2)
@@ -232,7 +255,7 @@ static reduct_rvsdg_origin_t* reduct_build_quote(reduct_builder_t* builder, redu
     assert(builder != NULL);
     assert(list != NULL);
 
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length == 2, "quote: expected 1 argument, got %zu",
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "quote: expected 1 argument, got %zu",
         (size_t)list->length - 1);
 
     return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, list->handles[1])->output;
@@ -279,18 +302,17 @@ static reduct_rvsdg_origin_t* reduct_build_do(reduct_builder_t* builder, reduct_
 
 static reduct_rvsdg_origin_t* reduct_build_lambda(reduct_builder_t* builder, reduct_list_t* list)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length >= 3, "lambda: expected 2 arguments, got %zu",
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length >= 3, "lambda: expected 2 arguments, got %zu",
         (size_t)list->length - 1);
 
     reduct_handle_t args = list->handles[1];
-    REDUCT_ERROR_COMPILE_ASSERT(builder, REDUCT_HANDLE_IS_LIST(args), "lambda: parameter list must be a list, got %s",
+    REDUCT_BUILD_ERROR_ASSERT(builder, REDUCT_HANDLE_IS_LIST(args), "lambda: parameter list must be a list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(args));
 
     reduct_rvsdg_node_t* lambda = reduct_rvsdg_node_new_lambda(builder->reduct, builder->scope->region);
     reduct_item_t* lambdaItem = REDUCT_CONTAINER_OF(lambda, reduct_item_t, list);
     reduct_item_t* listItem = REDUCT_CONTAINER_OF(list, reduct_item_t, list);
-    lambdaItem->moduleId = listItem->moduleId;
-    lambdaItem->modulePos = listItem->modulePos;
+    lambdaItem->site = listItem->site;
 
     reduct_builder_scope_t scope;
     reduct_builder_enter_scope(builder, &scope, lambda->firstRegion, lambda);
@@ -299,7 +321,7 @@ static reduct_rvsdg_origin_t* reduct_build_lambda(reduct_builder_t* builder, red
     for (size_t i = 0; i < argsList->length; i++)
     {
         reduct_handle_t param = argsList->handles[i];
-        REDUCT_ERROR_COMPILE_ASSERT(builder, REDUCT_HANDLE_IS_ATOM(param), "lambda: parameter must be an atom, got %s",
+        REDUCT_BUILD_ERROR_ASSERT(builder, REDUCT_HANDLE_IS_ATOM(param), "lambda: parameter must be an atom, got %s",
             REDUCT_HANDLE_GET_TYPE_STRING(param));
 
         reduct_rvsdg_origin_t* value = reduct_rvsdg_region_add_argument(builder->reduct, lambda->firstRegion);
@@ -334,7 +356,7 @@ static reduct_rvsdg_origin_t* reduct_build_thread(reduct_builder_t* builder, red
     assert(builder != NULL);
     assert(list != NULL);
 
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length >= 2, "->: expected at least 1 argument, got %zu",
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length >= 2, "->: expected at least 1 argument, got %zu",
         (size_t)list->length - 1);
 
     reduct_handle_t current = list->handles[1];
@@ -348,8 +370,7 @@ static reduct_rvsdg_origin_t* reduct_build_thread(reduct_builder_t* builder, red
             reduct_item_t* nextItem = REDUCT_CONTAINER_OF(next, reduct_item_t, list);
             reduct_item_t* stepItem = REDUCT_HANDLE_TO_ITEM(step);
 
-            nextItem->moduleId = stepItem->moduleId;
-            nextItem->modulePos = stepItem->modulePos;
+            nextItem->site = stepItem->site;
 
             next->handles[0] = step;
             next->handles[1] = current;
@@ -359,14 +380,13 @@ static reduct_rvsdg_origin_t* reduct_build_thread(reduct_builder_t* builder, red
         else if (REDUCT_HANDLE_IS_LIST(step))
         {
             reduct_list_t* stepList = REDUCT_HANDLE_TO_LIST(step);
-            REDUCT_ERROR_COMPILE_ASSERT(builder, stepList->length > 0, "->: step cannot be an empty list");
+            REDUCT_BUILD_ERROR_ASSERT(builder, stepList->length > 0, "->: step cannot be an empty list");
 
             next = reduct_list_new(builder->reduct, stepList->length + 1);
             reduct_item_t* nextItem = REDUCT_CONTAINER_OF(next, reduct_item_t, list);
             reduct_item_t* stepItem = REDUCT_HANDLE_TO_ITEM(step);
 
-            nextItem->moduleId = stepItem->moduleId;
-            nextItem->modulePos = stepItem->modulePos;
+            nextItem->site = stepItem->site;
 
             next->handles[0] = stepList->handles[0];
             next->handles[1] = current;
@@ -379,7 +399,7 @@ static reduct_rvsdg_origin_t* reduct_build_thread(reduct_builder_t* builder, red
         }
         else
         {
-            REDUCT_ERROR_COMPILE(builder, step, "->: expected atom or list step, got %s",
+            REDUCT_BUILD_ERROR(builder, step, "->: expected atom or list step, got %s",
                 REDUCT_HANDLE_GET_TYPE_STRING(step));
         }
 
@@ -394,11 +414,11 @@ static reduct_rvsdg_origin_t* reduct_build_def(reduct_builder_t* builder, reduct
     assert(builder != NULL);
     assert(list != NULL);
 
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length == 3, "def: expected 2 arguments, got %zu",
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 3, "def: expected 2 arguments, got %zu",
         (size_t)list->length - 1);
 
     reduct_handle_t name = list->handles[1];
-    REDUCT_ERROR_COMPILE_ASSERT(builder, REDUCT_HANDLE_IS_ATOM(name), "def: first argument must be a symbol, got %s",
+    REDUCT_BUILD_ERROR_ASSERT(builder, REDUCT_HANDLE_IS_ATOM(name), "def: first argument must be a symbol, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(name));
 
     reduct_builder_local_t* local = reduct_builder_add_local(builder, REDUCT_HANDLE_TO_ATOM(name), NULL);
@@ -411,7 +431,7 @@ static reduct_rvsdg_origin_t* reduct_build_import(reduct_builder_t* builder, red
     assert(builder != NULL);
     assert(list != NULL);
 
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length == 1 || list->length == 2 || list->length == 3,
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 1 || list->length == 2 || list->length == 3,
         "import: expected 1, 2, or 3 arguments, got %zu", (size_t)list->length - 1);
 
     reduct_handle_t path = list->handles[1];
@@ -427,7 +447,7 @@ static reduct_rvsdg_origin_t* reduct_build_if(reduct_builder_t* builder, reduct_
     assert(builder != NULL);
     assert(list != NULL);
 
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length == 3 || list->length == 4,
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 3 || list->length == 4,
         "if: expected 2 or 3 arguments, got %zu", (size_t)list->length - 1);
 
     reduct_handle_t cond = list->handles[1];
@@ -465,15 +485,15 @@ static reduct_rvsdg_origin_t* reduct_build_if(reduct_builder_t* builder, reduct_
 
 static reduct_list_t* reduct_build_get_pair(reduct_builder_t* builder, reduct_handle_t handle, const char* name)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, REDUCT_HANDLE_IS_LIST(handle), "%s: clause must be a list", name);
+    REDUCT_BUILD_ERROR_ASSERT(builder, REDUCT_HANDLE_IS_LIST(handle), "%s: clause must be a list", name);
     reduct_list_t* pair = REDUCT_HANDLE_TO_LIST(handle);
-    REDUCT_ERROR_COMPILE_ASSERT(builder, pair->length == 2, "%s: clause must have 2 items", name);
+    REDUCT_BUILD_ERROR_ASSERT(builder, pair->length == 2, "%s: clause must have 2 items", name);
     return pair;
 }
 
 static reduct_rvsdg_origin_t* reduct_build_not(reduct_builder_t* builder, reduct_list_t* list)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length == 2, "not: expected 1 argument");
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "not: expected 1 argument");
     reduct_rvsdg_origin_t* arg = reduct_build_handle(builder, list->handles[1]);
 
     reduct_rvsdg_node_t* gamma = reduct_rvsdg_node_new_gamma(builder->reduct, builder->scope->region);
@@ -568,7 +588,7 @@ static reduct_rvsdg_origin_t* reduct_build_or(reduct_builder_t* builder, reduct_
 
 static reduct_rvsdg_origin_t* reduct_build_bit_not(reduct_builder_t* builder, reduct_list_t* list)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length == 2, "~: expected 1 argument");
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "~: expected 1 argument");
     return reduct_rvsdg_node_new_simple_unary(builder->reduct, builder->scope->region, REDUCT_OPCODE_BNOT,
         reduct_build_handle(builder, list->handles[1]))
         ->output;
@@ -576,7 +596,7 @@ static reduct_rvsdg_origin_t* reduct_build_bit_not(reduct_builder_t* builder, re
 
 static reduct_rvsdg_origin_t* reduct_build_inc(reduct_builder_t* builder, reduct_list_t* list)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length == 2, "++: expected 1 argument");
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "++: expected 1 argument");
     reduct_rvsdg_origin_t* arg = reduct_build_handle(builder, list->handles[1]);
     reduct_rvsdg_origin_t* one =
         reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, REDUCT_HANDLE_FROM_NUMBER(1.0))
@@ -587,7 +607,7 @@ static reduct_rvsdg_origin_t* reduct_build_inc(reduct_builder_t* builder, reduct
 
 static reduct_rvsdg_origin_t* reduct_build_dec(reduct_builder_t* builder, reduct_list_t* list)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length == 2, "--: expected 1 argument");
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "--: expected 1 argument");
     reduct_rvsdg_origin_t* arg = reduct_build_handle(builder, list->handles[1]);
     reduct_rvsdg_origin_t* one =
         reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, REDUCT_HANDLE_FROM_NUMBER(1.0))
@@ -631,7 +651,7 @@ static reduct_rvsdg_origin_t* reduct_build_comparison_internal(reduct_builder_t*
 static reduct_rvsdg_origin_t* reduct_build_chained_comparison(reduct_builder_t* builder, reduct_list_t* list,
     reduct_opcode_t op)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length >= 3, "comparison: expected at least 2 arguments");
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length >= 3, "comparison: expected at least 2 arguments");
     reduct_rvsdg_origin_t* left = reduct_build_handle(builder, list->handles[1]);
     return reduct_build_comparison_internal(builder, list, 2, op, left);
 }
@@ -715,7 +735,7 @@ static reduct_rvsdg_origin_t* reduct_build_match_internal(reduct_builder_t* buil
 
 static reduct_rvsdg_origin_t* reduct_build_match(reduct_builder_t* builder, reduct_list_t* list)
 {
-    REDUCT_ERROR_COMPILE_ASSERT(builder, list->length >= 3, "match: expected at least target and one case");
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length >= 3, "match: expected at least target and one case");
     reduct_rvsdg_origin_t* target = reduct_build_handle(builder, list->handles[1]);
     return reduct_build_match_internal(builder, list, 2, target);
 }
@@ -975,7 +995,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_atom(reduct_builder_t
     reduct_builder_local_t* local = reduct_builder_resolve_local(builder, builder->scope, atom);
     if (local != NULL)
     {
-        REDUCT_ERROR_COMPILE_ASSERT(builder, local->value != NULL, "symbol '%.*s' is not yet defined", atom->length,
+        REDUCT_BUILD_ERROR_ASSERT(builder, local->value != NULL, "symbol '%.*s' is not yet defined", atom->length,
             atom->string);
         return local->value;
     }
@@ -1009,7 +1029,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_atom(reduct_builder_t
             ->output;
     }
 
-    REDUCT_ERROR_COMPILE(builder, handle, "unknown symbol '%.*s'", atom->length, atom->string);
+    REDUCT_BUILD_ERROR(builder, handle, "unknown symbol '%.*s'", atom->length, atom->string);
 }
 
 static inline bool reduct_builder_is_data(reduct_builder_t* builder, reduct_handle_t handle)
@@ -1086,7 +1106,7 @@ static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, red
     if (REDUCT_HANDLE_IS_ITEM(handle))
     {
         reduct_item_t* item = REDUCT_HANDLE_TO_ITEM(handle);
-        if (item->moduleId != REDUCT_MODULE_ID_NONE)
+        if (!reduct_site_is_none(item->site))
         {
             builder->lastItem = item;
         }
@@ -1103,7 +1123,7 @@ static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, red
     }
     else
     {
-        REDUCT_ERROR_COMPILE_LAST(builder, "unexpected %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+        REDUCT_BUILD_ERROR_LAST(builder, "unexpected %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
     }
 
     if (builder->lastItem != NULL)
@@ -1112,15 +1132,13 @@ static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, red
         reduct_item_t* ownerItem = out->ownerKind == REDUCT_RVSDG_OWNER_NODE
             ? REDUCT_CONTAINER_OF(out->node, reduct_item_t, rvsdgNode)
             : REDUCT_CONTAINER_OF(out->region, reduct_item_t, rvsdgRegion);
-        if (outItem->moduleId == REDUCT_MODULE_ID_NONE)
+        if (reduct_site_is_none(outItem->site))
         {
-            outItem->moduleId = builder->lastItem->moduleId;
-            outItem->modulePos = builder->lastItem->modulePos;
+            outItem->site = builder->lastItem->site;
         }
-        if (ownerItem->moduleId == REDUCT_MODULE_ID_NONE)
+        if (reduct_site_is_none(ownerItem->site))
         {
-            ownerItem->moduleId = builder->lastItem->moduleId;
-            ownerItem->modulePos = builder->lastItem->modulePos;
+            ownerItem->site = builder->lastItem->site;
         }
     }
 
@@ -1132,7 +1150,7 @@ static reduct_rvsdg_origin_t* reduct_build_generic_list(reduct_builder_t* builde
 {
     if (!REDUCT_HANDLE_IS_LIST(list))
     {
-        REDUCT_ERROR_COMPILE(builder, list, "expected list, got %s", REDUCT_HANDLE_GET_TYPE_STRING(list));
+        REDUCT_BUILD_ERROR(builder, list, "expected list, got %s", REDUCT_HANDLE_GET_TYPE_STRING(list));
     }
     reduct_list_t* listPtr = REDUCT_HANDLE_TO_LIST(list);
 
@@ -1155,7 +1173,7 @@ static reduct_rvsdg_origin_t* reduct_build_generic_block(reduct_builder_t* build
 
     if (!REDUCT_HANDLE_IS_LIST(list))
     {
-        REDUCT_ERROR_COMPILE(builder, list, "expected list, got %s", REDUCT_HANDLE_GET_TYPE_STRING(list));
+        REDUCT_BUILD_ERROR(builder, list, "expected list, got %s", REDUCT_HANDLE_GET_TYPE_STRING(list));
     }
 
     reduct_list_t* listPtr = REDUCT_HANDLE_TO_LIST(list);
@@ -1194,8 +1212,7 @@ REDUCT_API reduct_handle_t reduct_build(reduct_t* reduct, reduct_handle_t ast)
     reduct_rvsdg_node_t* lambda = reduct_rvsdg_node_new_lambda(builder.reduct, NULL);
     reduct_item_t* lambdaItem = REDUCT_CONTAINER_OF(lambda, reduct_item_t, rvsdgNode);
     reduct_item_t* astItem = REDUCT_HANDLE_TO_ITEM(ast);
-    lambdaItem->moduleId = astItem->moduleId;
-    lambdaItem->modulePos = astItem->modulePos;
+    lambdaItem->site = astItem->site;
 
     reduct_builder_scope_t scope;
     reduct_builder_enter_scope(&builder, &scope, lambda->firstRegion, lambda);

@@ -5,6 +5,7 @@
 #include <reduct/inst.h>
 #include <reduct/module.h>
 #include <reduct/optimize.h>
+#include <reduct/site.h>
 
 #include <assert.h>
 #include <stdlib.h>
@@ -48,16 +49,6 @@ typedef enum reduct_function_flags
 } reduct_function_flags_t;
 
 /**
- * @brief Source position of a parallel instruction.
- * @struct reduct_function_inst_source_t
- */
-typedef struct
-{
-    uint32_t modulePos;          ///< The index within the modules buffer that created the parallel instruction.
-    reduct_module_id_t moduleId; ///< The ID of the module that the parallel instruction is associated with.
-} reduct_function_inst_source_t;
-
-/**
  * @brief Compiled function structure.
  * @struct reduct_function_t
  */
@@ -66,7 +57,7 @@ typedef struct reduct_function
     uint32_t instCount;                     ///< Number of instructions.
     uint32_t instCapacity;                  ///< Capacity of the instruction array.
     reduct_inst_t* insts;                   ///< An array of instructions.
-    reduct_function_inst_source_t* sources; ///< An array specifying the source of instructions.
+    reduct_site_t* sources;                 ///< The source site of each instruction, parallel to `insts`.
     reduct_handle_t* constants;             ///< Static constant values. Slot `i` is `captureCount + i`.
     uint16_t constantCount;                 ///< Number of static constants.
     uint16_t constantCapacity;              ///< Capacity of the constants array.
@@ -105,11 +96,10 @@ REDUCT_API void reduct_function_grow(struct reduct* reduct, reduct_function_t* f
  * @param reduct Pointer to the Reduct structure.
  * @param func The function to emit to.
  * @param inst The instruction to emit.
- * @param modulePos The index within the modules buffer that created the parallel instruction.
- * @param moduleId The ID of the module that the parallel instruction is associated with.
+ * @param site The source site the instruction was generated from.
  */
 static inline void reduct_function_emit(struct reduct* reduct, reduct_function_t* func, reduct_inst_t inst,
-    uint32_t modulePos, reduct_module_id_t moduleId)
+    reduct_site_t site)
 {
     assert(reduct != NULL);
     assert(func != NULL);
@@ -117,9 +107,35 @@ static inline void reduct_function_emit(struct reduct* reduct, reduct_function_t
     {
         reduct_function_grow(reduct, func);
     }
-    func->sources[func->instCount].modulePos = modulePos;
-    func->sources[func->instCount].moduleId = moduleId;
+    func->sources[func->instCount] = site;
     func->insts[func->instCount++] = inst;
+}
+
+/**
+ * @brief Get the site of the instruction a pointer points into.
+ *
+ * @note The instruction pointer of a frame points at the instruction after the one being executed, so the site is looked up for the instruction before it.
+ *
+ * @param func The function the pointer points into.
+ * @param ip The instruction pointer, may point one past the end of the function.
+ * @return The site of the instruction, or `REDUCT_SITE_NONE`.
+ */
+static inline reduct_site_t reduct_function_get_site(const reduct_function_t* func, const reduct_inst_t* ip)
+{
+    assert(func != NULL);
+
+    if (func->sources == NULL || ip <= func->insts)
+    {
+        return REDUCT_SITE_NONE;
+    }
+
+    size_t index = (size_t)(ip - func->insts - 1);
+    if (index >= func->instCount)
+    {
+        return REDUCT_SITE_NONE;
+    }
+
+    return func->sources[index];
 }
 
 /**

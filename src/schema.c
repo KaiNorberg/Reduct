@@ -350,8 +350,8 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
             {
                 return false;
             }
-            REDUCT_ERROR_THROW(reduct, "expected an atom handle for '%s', got %s", key,
-                REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
+            REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected an atom handle for '%s', got %s",
+                key, REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
         }
         *(reduct_atom_t**)target = reduct_handle_as_atom(reduct, valueHandle);
     }
@@ -369,8 +369,8 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
             {
                 return false;
             }
-            REDUCT_ERROR_THROW(reduct, "expected a list handle for '%s', got %s", key,
-                REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
+            REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected a list handle for '%s', got %s",
+                key, REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
         }
         *(reduct_list_t**)target = REDUCT_HANDLE_TO_LIST(valueHandle);
     }
@@ -507,7 +507,8 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
         {
             if (strictKeys)
             {
-                REDUCT_ERROR_THROW(reduct, "unknown schema key '%s'", atom->string);
+                REDUCT_ERROR_THROW_AT(reduct, list->handles[i], "unknown schema key '%s'",
+                    atom->string);
             }
             continue;
         }
@@ -554,7 +555,8 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
             {
                 if (strictValues)
                 {
-                    REDUCT_ERROR_THROW(reduct, "expected an atom handle for '%s', got %s", field->key,
+                    REDUCT_ERROR_THROW_AT(reduct, valueHandle,
+                        "expected an atom handle for '%s', got %s", field->key,
                         REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
                 }
                 continue;
@@ -566,8 +568,8 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
             {
                 if (strictValues)
                 {
-                    REDUCT_ERROR_THROW(reduct, "invalid value '%s' for '%s'",
-                        REDUCT_HANDLE_TO_ATOM(valueHandle)->string, field->key);
+                    REDUCT_ERROR_THROW_AT(reduct, valueHandle,
+                        "invalid value '%s' for '%s'", REDUCT_HANDLE_TO_ATOM(valueHandle)->string, field->key);
                 }
                 continue;
             }
