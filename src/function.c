@@ -112,7 +112,7 @@ REDUCT_API void reduct_function_retain(reduct_t* reduct, reduct_function_t* func
         return;
     }
 
-    reduct_item_retain(REDUCT_CONTAINER_OF(function, reduct_item_t, function));
+    reduct_item_retain(REDUCT_FUNCTION_TO_ITEM(function));
 }
 
 REDUCT_API void reduct_function_release(reduct_t* reduct, reduct_function_t* function)
@@ -123,5 +123,5 @@ REDUCT_API void reduct_function_release(reduct_t* reduct, reduct_function_t* fun
         return;
     }
 
-    reduct_item_release(REDUCT_CONTAINER_OF(function, reduct_item_t, function));
+    reduct_item_release(REDUCT_FUNCTION_TO_ITEM(function));
 }

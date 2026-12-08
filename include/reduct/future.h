@@ -39,6 +39,14 @@ typedef struct reduct_future
 } reduct_future_t;
 
 /**
+ * @brief Get the item that contains a future.
+ *
+ * @param _future Pointer to the future.
+ * @return Pointer to the containing item.
+ */
+#define REDUCT_FUTURE_TO_ITEM(_future) REDUCT_CONTAINER_OF(_future, reduct_item_t, future)
+
+/**
  * @brief Create a new future and start its execution.
  *
  * @param reduct Pointer to the Reduct structure.

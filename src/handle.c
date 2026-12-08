@@ -110,7 +110,7 @@ REDUCT_API void reduct_handle_ensure_item(reduct_t* reduct, reduct_handle_t* han
     }
 
     reduct_atom_t* atom = reduct_atom_new_number(reduct, REDUCT_HANDLE_TO_NUMBER(*handle));
-    *handle = REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(atom, reduct_item_t, atom));
+    *handle = REDUCT_HANDLE_FROM_ITEM(REDUCT_ATOM_TO_ITEM(atom));
 }
 
 REDUCT_API bool reduct_handle_is_equal(reduct_t* reduct, reduct_handle_t a, reduct_handle_t b)

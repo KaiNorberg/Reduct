@@ -16,6 +16,9 @@
  *
  * The emitter converts IR into register-based bytecode that can be executed by the Reduct virtual machine / evaluator.
  *
+ * @todo The emitter probably needs to be fully rewritten at some point, ideally with a proper scheduling step. It
+ * currently struggles a lot with register allocation and emitting extra moves.
+ *
  * @{
  */
 

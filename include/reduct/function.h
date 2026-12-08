@@ -68,6 +68,14 @@ typedef struct reduct_function
 } reduct_function_t;
 
 /**
+ * @brief Get the item that contains a function.
+ *
+ * @param _function Pointer to the function.
+ * @return Pointer to the containing item.
+ */
+#define REDUCT_FUNCTION_TO_ITEM(_function) REDUCT_CONTAINER_OF(_function, reduct_item_t, function)
+
+/**
  * @brief Initialize a function structure.
  *
  * @param func The function to initialize.

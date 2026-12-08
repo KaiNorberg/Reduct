@@ -257,12 +257,30 @@ static void reduct_dump_gv_print_handle(reduct_handle_t handle, FILE* out)
     }
 }
 
+static const char* reduct_dump_node_color(reduct_rvsdg_node_type_t type)
+{
+    switch (type)
+    {
+    case REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE:
+    case REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST:
+        return "#FFFF82";
+    case REDUCT_RVSDG_NODE_TYPE_GAMMA:
+        return "#80FF80";
+    case REDUCT_RVSDG_NODE_TYPE_LAMBDA:
+        return "#80B3FF";
+    case REDUCT_RVSDG_NODE_TYPE_PHI:
+        return "#FFB380";
+    default:
+        return "#ffffff";
+    }
+}
+
 static void reduct_dump_gv_node(reduct_t* reduct, reduct_rvsdg_node_t* node, FILE* out)
 {
     bool isStructural = node->regionCount > 0;
 
     const reduct_rvsdg_node_info_t* info = reduct_rvsdg_node_get_info(node->type);
-    const char* fillcolor = info->color;
+    const char* fillcolor = reduct_dump_node_color(node->type);
 
     if (isStructural)
     {
@@ -364,11 +382,11 @@ static void reduct_dump_gv_node(reduct_t* reduct, reduct_rvsdg_node_t* node, FIL
             fprintf(out, "} | ");
         }
 
-        if (node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
+        if (reduct_rvsdg_node_is_opcode(node))
         {
             fprintf(out, "OP: %s", REDUCT_OPCODE_GET_NAME(node->opcode));
         }
-        else if (node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+        else if (reduct_rvsdg_node_is_constant(node))
         {
             fprintf(out, "CONST: ");
             reduct_dump_gv_print_handle(node->constant, out);
@@ -390,41 +408,44 @@ static void reduct_dump_gv_node(reduct_t* reduct, reduct_rvsdg_node_t* node, FIL
     }
 }
 
+static void reduct_dump_gv_user(FILE* out, reduct_rvsdg_user_t* user)
+{
+    if (reduct_rvsdg_user_is_result(user))
+    {
+        fprintf(out, "region_%p_res:res", (void*)reduct_rvsdg_user_region(user));
+        return;
+    }
+
+    reduct_rvsdg_node_t* node = reduct_rvsdg_user_node(user);
+    if (node->regionCount > 0)
+    {
+        fprintf(out, "node_%p_in:in_%u", (void*)node, user->index);
+    }
+    else
+    {
+        fprintf(out, "node_%p:in_%u", (void*)node, user->index);
+    }
+}
+
 static void reduct_dump_gv_edges(reduct_rvsdg_node_t** nodes, size_t count, FILE* out)
 {
     for (size_t n = 0; n < count; n++)
     {
         reduct_rvsdg_node_t* node = nodes[n];
-        if (node->output != NULL)
-        {
-            for (reduct_rvsdg_edge_t* edge = node->output->firstEdge; edge != NULL; edge = edge->next)
-            {
-                if (node->regionCount > 0)
-                {
-                    fprintf(out, "  node_%p_out:out -> ", (void*)node);
-                }
-                else
-                {
-                    fprintf(out, "  node_%p:out -> ", (void*)node);
-                }
 
-                if (edge->user->ownerKind == REDUCT_RVSDG_OWNER_NODE)
-                {
-                    if (edge->user->node->regionCount > 0)
-                    {
-                        fprintf(out, "node_%p_in:in_%u", (void*)edge->user->node, edge->user->index);
-                    }
-                    else
-                    {
-                        fprintf(out, "node_%p:in_%u", (void*)edge->user->node, edge->user->index);
-                    }
-                }
-                else
-                {
-                    fprintf(out, "region_%p_res:res", (void*)edge->user->region);
-                }
-                fprintf(out, ";\n");
+        for (reduct_rvsdg_edge_t* edge = node->output->firstEdge; edge != NULL; edge = edge->next)
+        {
+            if (node->regionCount > 0)
+            {
+                fprintf(out, "  node_%p_out:out -> ", (void*)node);
             }
+            else
+            {
+                fprintf(out, "  node_%p:out -> ", (void*)node);
+            }
+
+            reduct_dump_gv_user(out, edge->user);
+            fprintf(out, ";\n");
         }
 
         for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
@@ -434,21 +455,7 @@ static void reduct_dump_gv_edges(reduct_rvsdg_node_t** nodes, size_t count, FILE
                 for (reduct_rvsdg_edge_t* edge = arg->firstEdge; edge != NULL; edge = edge->next)
                 {
                     fprintf(out, "  region_%p_args:arg_%u -> ", (void*)region, arg->index);
-                    if (edge->user->ownerKind == REDUCT_RVSDG_OWNER_NODE)
-                    {
-                        if (edge->user->node->regionCount > 0)
-                        {
-                            fprintf(out, "node_%p_in:in_%u", (void*)edge->user->node, edge->user->index);
-                        }
-                        else
-                        {
-                            fprintf(out, "node_%p:in_%u", (void*)edge->user->node, edge->user->index);
-                        }
-                    }
-                    else
-                    {
-                        fprintf(out, "region_%p_res:res", (void*)edge->user->region);
-                    }
+                    reduct_dump_gv_user(out, edge->user);
                     fprintf(out, ";\n");
                 }
             }
@@ -476,10 +483,10 @@ static void reduct_dump_collect_nodes(reduct_t* reduct, reduct_rvsdg_node_t* nod
 
     for (reduct_rvsdg_user_t* input = node->firstInput; input != NULL; input = input->next)
     {
-        if (input->edge != NULL && input->edge->origin != NULL &&
-            input->edge->origin->ownerKind == REDUCT_RVSDG_OWNER_NODE)
+        reduct_rvsdg_node_t* producer = reduct_rvsdg_origin_node(reduct_rvsdg_user_origin(input));
+        if (producer != NULL)
         {
-            reduct_dump_collect_nodes(reduct, input->edge->origin->node, nodes, count, capacity);
+            reduct_dump_collect_nodes(reduct, producer, nodes, count, capacity);
         }
     }
 
@@ -490,10 +497,10 @@ static void reduct_dump_collect_nodes(reduct_t* reduct, reduct_rvsdg_node_t* nod
             reduct_dump_collect_nodes(reduct, child, nodes, count, capacity);
         }
 
-        if (region->result != NULL && region->result->edge != NULL && region->result->edge->origin != NULL &&
-            region->result->edge->origin->ownerKind == REDUCT_RVSDG_OWNER_NODE)
+        reduct_rvsdg_node_t* producer = reduct_rvsdg_origin_node(reduct_rvsdg_user_origin(region->result));
+        if (producer != NULL)
         {
-            reduct_dump_collect_nodes(reduct, region->result->edge->origin->node, nodes, count, capacity);
+            reduct_dump_collect_nodes(reduct, producer, nodes, count, capacity);
         }
     }
 }
@@ -520,7 +527,7 @@ REDUCT_API void reduct_dump_rvsdg(reduct_t* reduct, reduct_handle_t graph, FILE*
 
     for (size_t n = 0; n < nodeCount; n++)
     {
-        if (nodes[n]->parent == NULL)
+        if (nodes[n]->region == NULL)
         {
             reduct_dump_gv_node(reduct, nodes[n], out);
         }

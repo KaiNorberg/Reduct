@@ -284,7 +284,7 @@ REDUCT_API void reduct_module_resolve_path(reduct_t* reduct, const char* path, s
         for (size_t i = reduct->eval.frameCount; i > 0; i--)
         {
             reduct_eval_frame_t* frame = &reduct->eval.frames[i - 1];
-            reduct_item_t* funcItem = REDUCT_CONTAINER_OF(frame->closure->function, reduct_item_t, function);
+            reduct_item_t* funcItem = REDUCT_FUNCTION_TO_ITEM(frame->closure->function);
             reduct_module_t* funcModule = reduct_module_lookup(reduct, funcItem->site.moduleId);
             if (funcModule != NULL && funcModule->path[0] != '\0')
             {

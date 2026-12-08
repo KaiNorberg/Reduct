@@ -49,7 +49,7 @@ REDUCT_API reduct_handle_t reduct_throw(reduct_t* reduct, reduct_handle_t msg)
     const char* str;
     size_t len;
     reduct_handle_atom_string(reduct, &msg, &str, &len);
-    REDUCT_ERROR_THROW(reduct, "%.*s", len, str);
+    REDUCT_ERROR_THROW(reduct, "%.*s", (int)len, str);
 
     return REDUCT_HANDLE_NIL(reduct);
 }

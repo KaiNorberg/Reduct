@@ -353,7 +353,7 @@ REDUCT_API void reduct_list_retain(reduct_t* reduct, reduct_list_t* list)
         return;
     }
 
-    reduct_item_retain(REDUCT_CONTAINER_OF(list, reduct_item_t, list));
+    reduct_item_retain(REDUCT_LIST_TO_ITEM(list));
 }
 
 REDUCT_API void reduct_list_release(reduct_t* reduct, reduct_list_t* list)
@@ -364,5 +364,5 @@ REDUCT_API void reduct_list_release(reduct_t* reduct, reduct_list_t* list)
         return;
     }
 
-    reduct_item_release(REDUCT_CONTAINER_OF(list, reduct_item_t, list));
+    reduct_item_release(REDUCT_LIST_TO_ITEM(list));
 }

@@ -377,7 +377,7 @@ REDUCT_API void reduct_atom_check_number(reduct_atom_t* atom)
         return;
     }
 
-    reduct_item_t* item = REDUCT_CONTAINER_OF(atom, reduct_item_t, atom);
+    reduct_item_t* item = REDUCT_ATOM_TO_ITEM(atom);
     const char* p = atom->string;
     const char* end = p + atom->length;
     const char* start = p;
@@ -627,7 +627,7 @@ REDUCT_API void reduct_atom_retain(reduct_t* reduct, reduct_atom_t* atom)
         return;
     }
 
-    reduct_item_retain(REDUCT_CONTAINER_OF(atom, reduct_item_t, atom));
+    reduct_item_retain(REDUCT_ATOM_TO_ITEM(atom));
 }
 
 REDUCT_API void reduct_atom_release(reduct_t* reduct, reduct_atom_t* atom)
@@ -638,7 +638,7 @@ REDUCT_API void reduct_atom_release(reduct_t* reduct, reduct_atom_t* atom)
         return;
     }
 
-    reduct_item_release(REDUCT_CONTAINER_OF(atom, reduct_item_t, atom));
+    reduct_item_release(REDUCT_ATOM_TO_ITEM(atom));
 }
 
 REDUCT_API void reduct_atom_check_native(reduct_t* reduct, reduct_atom_t* atom)

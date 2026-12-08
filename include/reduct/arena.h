@@ -32,6 +32,14 @@ typedef struct reduct_arena
 } reduct_arena_t;
 
 /**
+ * @brief Get the item that contains an arena.
+ *
+ * @param _arena Pointer to the arena.
+ * @return Pointer to the containing item.
+ */
+#define REDUCT_ARENA_TO_ITEM(_arena) REDUCT_CONTAINER_OF(_arena, reduct_item_t, arena)
+
+/**
  * @brief Arena chunk descriptor.
  * @struct reduct_arena_chunk_t
  */

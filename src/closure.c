@@ -63,7 +63,7 @@ REDUCT_API void reduct_closure_retain(reduct_t* reduct, reduct_closure_t* closur
         return;
     }
 
-    reduct_item_retain(REDUCT_CONTAINER_OF(closure, reduct_item_t, closure));
+    reduct_item_retain(REDUCT_CLOSURE_TO_ITEM(closure));
 }
 
 REDUCT_API void reduct_closure_release(reduct_t* reduct, reduct_closure_t* closure)
@@ -74,5 +74,5 @@ REDUCT_API void reduct_closure_release(reduct_t* reduct, reduct_closure_t* closu
         return;
     }
 
-    reduct_item_release(REDUCT_CONTAINER_OF(closure, reduct_item_t, closure));
+    reduct_item_release(REDUCT_CLOSURE_TO_ITEM(closure));
 }

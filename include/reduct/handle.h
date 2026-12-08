@@ -92,7 +92,7 @@ typedef enum
  * @param _atom The pointer to the reduct_atom_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_ATOM(_atom) REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_atom, reduct_item_t, atom))
+#define REDUCT_HANDLE_FROM_ATOM(_atom) REDUCT_HANDLE_FROM_ITEM(REDUCT_ATOM_TO_ITEM(_atom))
 
 /**
  * @brief Create a handle from a list pointer.
@@ -100,7 +100,7 @@ typedef enum
  * @param _list The pointer to the reduct_list_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_LIST(_list) REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_list, reduct_item_t, list))
+#define REDUCT_HANDLE_FROM_LIST(_list) REDUCT_HANDLE_FROM_ITEM(REDUCT_LIST_TO_ITEM(_list))
 
 /**
  * @brief Create a handle from a function pointer.
@@ -108,7 +108,7 @@ typedef enum
  * @param _func The pointer to the reduct_function_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_FUNCTION(_func) REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_func, reduct_item_t, function))
+#define REDUCT_HANDLE_FROM_FUNCTION(_func) REDUCT_HANDLE_FROM_ITEM(REDUCT_FUNCTION_TO_ITEM(_func))
 
 /**
  * @brief Create a handle from a closure pointer.
@@ -116,8 +116,7 @@ typedef enum
  * @param _closure The pointer to the reduct_closure_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_CLOSURE(_closure) \
-    REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_closure, reduct_item_t, closure))
+#define REDUCT_HANDLE_FROM_CLOSURE(_closure) REDUCT_HANDLE_FROM_ITEM(REDUCT_CLOSURE_TO_ITEM(_closure))
 
 /**
  * @brief Create a handle from an IR node pointer.
@@ -125,8 +124,7 @@ typedef enum
  * @param _node The pointer to the reduct_rvsdg_node_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_RVSDG_NODE(_node) \
-    REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_node, reduct_item_t, rvsdgNode))
+#define REDUCT_HANDLE_FROM_RVSDG_NODE(_node) REDUCT_HANDLE_FROM_ITEM(REDUCT_RVSDG_NODE_TO_ITEM(_node))
 
 /**
  * @brief Create a handle from an IR edge pointer.
@@ -134,8 +132,7 @@ typedef enum
  * @param _edge The pointer to the reduct_rvsdg_edge_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_RVSDG_EDGE(_edge) \
-    REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_edge, reduct_item_t, rvsdgEdge))
+#define REDUCT_HANDLE_FROM_RVSDG_EDGE(_edge) REDUCT_HANDLE_FROM_ITEM(REDUCT_RVSDG_EDGE_TO_ITEM(_edge))
 
 /**
  * @brief Create a handle from an IR origin pointer.
@@ -143,8 +140,7 @@ typedef enum
  * @param _origin The pointer to the reduct_rvsdg_origin_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_RVSDG_ORIGIN(_origin) \
-    REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_origin, reduct_item_t, rvsdgOrigin))
+#define REDUCT_HANDLE_FROM_RVSDG_ORIGIN(_origin) REDUCT_HANDLE_FROM_ITEM(REDUCT_RVSDG_ORIGIN_TO_ITEM(_origin))
 
 /**
  * @brief Create a handle from an IR user pointer.
@@ -152,8 +148,7 @@ typedef enum
  * @param _user The pointer to the reduct_rvsdg_user_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_RVSDG_USER(_user) \
-    REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_user, reduct_item_t, rvsdgUser))
+#define REDUCT_HANDLE_FROM_RVSDG_USER(_user) REDUCT_HANDLE_FROM_ITEM(REDUCT_RVSDG_USER_TO_ITEM(_user))
 
 /**
  * @brief Create a handle from an IR region pointer.
@@ -161,8 +156,7 @@ typedef enum
  * @param _region The pointer to the reduct_rvsdg_region_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_RVSDG_REGION(_region) \
-    REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_region, reduct_item_t, rvsdgRegion))
+#define REDUCT_HANDLE_FROM_RVSDG_REGION(_region) REDUCT_HANDLE_FROM_ITEM(REDUCT_RVSDG_REGION_TO_ITEM(_region))
 
 /**
  * @brief Create a boolean handle from a C condition.
@@ -178,7 +172,7 @@ typedef enum
  * @param _future The pointer to the reduct_future_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_FUTURE(_future) REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(_future, reduct_item_t, future))
+#define REDUCT_HANDLE_FROM_FUTURE(_future) REDUCT_HANDLE_FROM_ITEM(REDUCT_FUTURE_TO_ITEM(_future))
 
 /**
  * @brief Check if a handle is a number.

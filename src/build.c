@@ -64,6 +64,47 @@ static reduct_rvsdg_origin_t* reduct_build_generic_list(reduct_builder_t* builde
 static reduct_rvsdg_origin_t* reduct_build_generic_block(reduct_builder_t* builder, reduct_handle_t list,
     uint32_t startIdx);
 
+static inline reduct_rvsdg_origin_t* reduct_build_constant_in(reduct_builder_t* builder, reduct_rvsdg_region_t* region,
+    reduct_handle_t value)
+{
+    return reduct_rvsdg_node_new_simple_constant(builder->reduct, region, value)->output;
+}
+
+static inline reduct_rvsdg_origin_t* reduct_build_constant(reduct_builder_t* builder, reduct_handle_t value)
+{
+    return reduct_build_constant_in(builder, builder->scope->region, value);
+}
+
+static inline reduct_rvsdg_origin_t* reduct_build_unary(reduct_builder_t* builder, reduct_opcode_t opcode,
+    reduct_rvsdg_origin_t* operand)
+{
+    return reduct_rvsdg_node_new_simple_unary(builder->reduct, builder->scope->region, opcode, operand)->output;
+}
+
+static inline reduct_rvsdg_origin_t* reduct_build_binary(reduct_builder_t* builder, reduct_opcode_t opcode,
+    reduct_rvsdg_origin_t* left, reduct_rvsdg_origin_t* right)
+{
+    return reduct_rvsdg_node_new_simple_binary(builder->reduct, builder->scope->region, opcode, left, right)->output;
+}
+
+static reduct_rvsdg_node_t* reduct_build_gamma(reduct_builder_t* builder, reduct_rvsdg_origin_t* predicate)
+{
+    reduct_rvsdg_node_t* gamma = reduct_rvsdg_node_new_gamma(builder->reduct, builder->scope->region);
+    reduct_rvsdg_edge_connect(builder->reduct, predicate, reduct_rvsdg_node_input(gamma, 0));
+    return gamma;
+}
+
+static reduct_rvsdg_origin_t* reduct_build_call(reduct_builder_t* builder, reduct_rvsdg_origin_t* callable,
+    reduct_list_t* list, uint32_t startIndex)
+{
+    reduct_rvsdg_node_t* call = reduct_rvsdg_node_new_call(builder->reduct, builder->scope->region, callable);
+    for (uint32_t i = startIndex; i < list->length; i++)
+    {
+        reduct_rvsdg_node_connect_input(builder->reduct, call, reduct_build_handle(builder, list->handles[i]));
+    }
+    return call->output;
+}
+
 static inline reduct_builder_local_t* reduct_builder_add_local_to_scope(reduct_builder_t* builder,
     reduct_builder_scope_t* scope, struct reduct_atom* key, reduct_rvsdg_origin_t* value)
 {
@@ -125,12 +166,7 @@ static reduct_rvsdg_origin_t* reduct_builder_resolve_origin(reduct_builder_t* bu
     assert(scope != NULL);
     assert(origin != NULL);
 
-    if (origin->ownerKind == REDUCT_RVSDG_OWNER_REGION && origin->region == scope->region)
-    {
-        return origin;
-    }
-
-    if (origin->ownerKind == REDUCT_RVSDG_OWNER_NODE && origin->node->parent == scope->region)
+    if (reduct_rvsdg_origin_region(origin) == scope->region)
     {
         return origin;
     }
@@ -151,11 +187,7 @@ static reduct_rvsdg_origin_t* reduct_builder_resolve_origin(reduct_builder_t* bu
     {
         assert(depth < REDUCT_BUILDER_RESOLVE_ORIGIN_MAX_DEPTH);
         chain[depth++] = curr;
-        if (curr->parent == NULL)
-        {
-            break;
-        }
-        curr = curr->parent->parent;
+        curr = reduct_rvsdg_region_parent(curr);
     }
 
     reduct_rvsdg_origin_t* val = outerValue;
@@ -203,7 +235,7 @@ static reduct_builder_local_t* reduct_builder_resolve_local(reduct_builder_t* bu
             reduct_rvsdg_node_phi_wrap_lambda(builder->reduct, lambda);
         }
 
-        reduct_rvsdg_node_t* phi = lambda->parent->parent;
+        reduct_rvsdg_node_t* phi = lambda->region->node;
 
         reduct_rvsdg_origin_t* callable = reduct_builder_resolve_origin(builder, scope, phi->output);
         return reduct_builder_add_local_to_scope(builder, scope, key, callable);
@@ -223,29 +255,20 @@ static reduct_rvsdg_origin_t* reduct_build_variadic_op(reduct_builder_t* builder
     {
         if (op == REDUCT_OPCODE_SUB)
         {
-            reduct_rvsdg_origin_t* zero = reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-                REDUCT_HANDLE_FROM_NUMBER(0.0))
-                                              ->output;
-            return reduct_rvsdg_node_new_simple_binary(builder->reduct, builder->scope->region, REDUCT_OPCODE_SUB, zero,
-                acc)
-                ->output;
+            reduct_rvsdg_origin_t* zero = reduct_build_constant(builder, REDUCT_HANDLE_FROM_NUMBER(0.0));
+            return reduct_build_binary(builder, REDUCT_OPCODE_SUB, zero, acc);
         }
         if (op == REDUCT_OPCODE_DIV)
         {
-            reduct_rvsdg_origin_t* one = reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-                REDUCT_HANDLE_FROM_NUMBER(1.0))
-                                             ->output;
-            return reduct_rvsdg_node_new_simple_binary(builder->reduct, builder->scope->region, REDUCT_OPCODE_DIV, one,
-                acc)
-                ->output;
+            reduct_rvsdg_origin_t* one = reduct_build_constant(builder, REDUCT_HANDLE_FROM_NUMBER(1.0));
+            return reduct_build_binary(builder, REDUCT_OPCODE_DIV, one, acc);
         }
         return acc;
     }
 
     for (size_t i = 2; i < list->length; i++)
     {
-        reduct_rvsdg_origin_t* next = reduct_build_handle(builder, list->handles[i]);
-        acc = reduct_rvsdg_node_new_simple_binary(builder->reduct, builder->scope->region, op, acc, next)->output;
+        acc = reduct_build_binary(builder, op, acc, reduct_build_handle(builder, list->handles[i]));
     }
     return acc;
 }
@@ -258,7 +281,7 @@ static reduct_rvsdg_origin_t* reduct_build_quote(reduct_builder_t* builder, redu
     REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "quote: expected 1 argument, got %zu",
         (size_t)list->length - 1);
 
-    return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, list->handles[1])->output;
+    return reduct_build_constant(builder, list->handles[1]);
 }
 
 static reduct_rvsdg_origin_t* reduct_build_recur(reduct_builder_t* builder, reduct_list_t* list)
@@ -269,20 +292,10 @@ static reduct_rvsdg_origin_t* reduct_build_recur(reduct_builder_t* builder, redu
         reduct_rvsdg_node_phi_wrap_lambda(builder->reduct, lambda);
     }
 
-    reduct_rvsdg_node_t* phi = lambda->parent->parent;
+    reduct_rvsdg_node_t* phi = lambda->region->node;
     reduct_rvsdg_origin_t* callable = reduct_builder_resolve_origin(builder, builder->scope, phi->output);
 
-    reduct_rvsdg_node_t* call = reduct_rvsdg_node_new_call(builder->reduct, builder->scope->region, callable);
-
-    for (size_t i = 1; i < list->length; i++)
-    {
-        reduct_handle_t arg = list->handles[i];
-        reduct_rvsdg_origin_t* argOrigin = reduct_build_handle(builder, arg);
-        reduct_rvsdg_user_t* input = reduct_rvsdg_node_add_input(builder->reduct, call);
-        reduct_rvsdg_edge_connect(builder->reduct, argOrigin, input);
-    }
-
-    return call->output;
+    return reduct_build_call(builder, callable, list, 1);
 }
 
 static reduct_handle_t reduct_build_list_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
@@ -310,9 +323,7 @@ static reduct_rvsdg_origin_t* reduct_build_lambda(reduct_builder_t* builder, red
         REDUCT_HANDLE_GET_TYPE_STRING(args));
 
     reduct_rvsdg_node_t* lambda = reduct_rvsdg_node_new_lambda(builder->reduct, builder->scope->region);
-    reduct_item_t* lambdaItem = REDUCT_CONTAINER_OF(lambda, reduct_item_t, list);
-    reduct_item_t* listItem = REDUCT_CONTAINER_OF(list, reduct_item_t, list);
-    lambdaItem->site = listItem->site;
+    REDUCT_RVSDG_NODE_TO_ITEM(lambda)->site = REDUCT_LIST_TO_ITEM(list)->site;
 
     reduct_builder_scope_t scope;
     reduct_builder_enter_scope(builder, &scope, lambda->firstRegion, lambda);
@@ -345,7 +356,7 @@ static reduct_rvsdg_origin_t* reduct_build_lambda(reduct_builder_t* builder, red
 
     if (reduct_rvsdg_node_is_inside_phi(lambda))
     {
-        return lambda->parent->parent->output;
+        return lambda->region->node->output;
     }
 
     return lambda->output;
@@ -367,7 +378,7 @@ static reduct_rvsdg_origin_t* reduct_build_thread(reduct_builder_t* builder, red
         if (REDUCT_HANDLE_IS_ATOM(step))
         {
             next = reduct_list_new(builder->reduct, 2);
-            reduct_item_t* nextItem = REDUCT_CONTAINER_OF(next, reduct_item_t, list);
+            reduct_item_t* nextItem = REDUCT_LIST_TO_ITEM(next);
             reduct_item_t* stepItem = REDUCT_HANDLE_TO_ITEM(step);
 
             nextItem->site = stepItem->site;
@@ -383,7 +394,7 @@ static reduct_rvsdg_origin_t* reduct_build_thread(reduct_builder_t* builder, red
             REDUCT_BUILD_ERROR_ASSERT(builder, stepList->length > 0, "->: step cannot be an empty list");
 
             next = reduct_list_new(builder->reduct, stepList->length + 1);
-            reduct_item_t* nextItem = REDUCT_CONTAINER_OF(next, reduct_item_t, list);
+            reduct_item_t* nextItem = REDUCT_LIST_TO_ITEM(next);
             reduct_item_t* stepItem = REDUCT_HANDLE_TO_ITEM(step);
 
             nextItem->site = stepItem->site;
@@ -455,12 +466,10 @@ static reduct_rvsdg_origin_t* reduct_build_if(reduct_builder_t* builder, reduct_
     reduct_handle_t els = (list->length == 4) ? list->handles[3] : REDUCT_HANDLE_NIL(builder->reduct);
 
     reduct_rvsdg_origin_t* condOrigin = reduct_build_handle(builder, cond);
-    reduct_rvsdg_node_t* gamma = reduct_rvsdg_node_new_gamma(builder->reduct, builder->scope->region);
+    reduct_rvsdg_node_t* gamma = reduct_build_gamma(builder, condOrigin);
 
-    reduct_rvsdg_edge_connect(builder->reduct, condOrigin, reduct_rvsdg_node_get_input(gamma, 0));
-
-    reduct_rvsdg_region_t* elseRegion = gamma->firstRegion;
-    reduct_rvsdg_region_t* thenRegion = gamma->firstRegion->next;
+    reduct_rvsdg_region_t* elseRegion = reduct_rvsdg_node_gamma_region(gamma, false);
+    reduct_rvsdg_region_t* thenRegion = reduct_rvsdg_node_gamma_region(gamma, true);
 
     {
         reduct_builder_scope_t scope;
@@ -496,17 +505,15 @@ static reduct_rvsdg_origin_t* reduct_build_not(reduct_builder_t* builder, reduct
     REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "not: expected 1 argument");
     reduct_rvsdg_origin_t* arg = reduct_build_handle(builder, list->handles[1]);
 
-    reduct_rvsdg_node_t* gamma = reduct_rvsdg_node_new_gamma(builder->reduct, builder->scope->region);
-    reduct_rvsdg_edge_connect(builder->reduct, arg, reduct_rvsdg_node_get_input(gamma, 0));
+    reduct_rvsdg_node_t* gamma = reduct_build_gamma(builder, arg);
 
+    reduct_rvsdg_region_t* falsyRegion = reduct_rvsdg_node_gamma_region(gamma, false);
+    reduct_rvsdg_region_t* truthyRegion = reduct_rvsdg_node_gamma_region(gamma, true);
+
+    reduct_rvsdg_edge_connect(builder->reduct, reduct_build_constant_in(builder, falsyRegion, REDUCT_HANDLE_TRUE()),
+        falsyRegion->result);
     reduct_rvsdg_edge_connect(builder->reduct,
-        reduct_rvsdg_node_new_simple_constant(builder->reduct, gamma->firstRegion, REDUCT_HANDLE_TRUE())->output,
-        gamma->firstRegion->result);
-    reduct_rvsdg_edge_connect(builder->reduct,
-        reduct_rvsdg_node_new_simple_constant(builder->reduct, gamma->firstRegion->next,
-            REDUCT_HANDLE_FALSE(builder->reduct))
-            ->output,
-        gamma->firstRegion->next->result);
+        reduct_build_constant_in(builder, truthyRegion, REDUCT_HANDLE_FALSE(builder->reduct)), truthyRegion->result);
 
     return gamma->output;
 }
@@ -520,11 +527,10 @@ static reduct_rvsdg_origin_t* reduct_build_generic_and_or(reduct_builder_t* buil
         return current;
     }
 
-    reduct_rvsdg_node_t* gamma = reduct_rvsdg_node_new_gamma(builder->reduct, builder->scope->region);
-    reduct_rvsdg_edge_connect(builder->reduct, current, reduct_rvsdg_node_get_input(gamma, 0));
+    reduct_rvsdg_node_t* gamma = reduct_build_gamma(builder, current);
 
-    reduct_rvsdg_region_t* falsyRegion = gamma->firstRegion;
-    reduct_rvsdg_region_t* truthyRegion = gamma->firstRegion->next;
+    reduct_rvsdg_region_t* falsyRegion = reduct_rvsdg_node_gamma_region(gamma, false);
+    reduct_rvsdg_region_t* truthyRegion = reduct_rvsdg_node_gamma_region(gamma, true);
 
     if (!isOr)
     {
@@ -568,9 +574,7 @@ static reduct_rvsdg_origin_t* reduct_build_and(reduct_builder_t* builder, reduct
 {
     if (list->length == 1)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-            REDUCT_HANDLE_FALSE(builder->reduct))
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_FALSE(builder->reduct));
     }
     return reduct_build_generic_and_or(builder, list, 1, false);
 }
@@ -579,9 +583,7 @@ static reduct_rvsdg_origin_t* reduct_build_or(reduct_builder_t* builder, reduct_
 {
     if (list->length == 1)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-            REDUCT_HANDLE_FALSE(builder->reduct))
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_FALSE(builder->reduct));
     }
     return reduct_build_generic_and_or(builder, list, 1, true);
 }
@@ -589,59 +591,49 @@ static reduct_rvsdg_origin_t* reduct_build_or(reduct_builder_t* builder, reduct_
 static reduct_rvsdg_origin_t* reduct_build_bit_not(reduct_builder_t* builder, reduct_list_t* list)
 {
     REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "~: expected 1 argument");
-    return reduct_rvsdg_node_new_simple_unary(builder->reduct, builder->scope->region, REDUCT_OPCODE_BNOT,
-        reduct_build_handle(builder, list->handles[1]))
-        ->output;
+    return reduct_build_unary(builder, REDUCT_OPCODE_BNOT, reduct_build_handle(builder, list->handles[1]));
 }
 
 static reduct_rvsdg_origin_t* reduct_build_inc(reduct_builder_t* builder, reduct_list_t* list)
 {
     REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "++: expected 1 argument");
     reduct_rvsdg_origin_t* arg = reduct_build_handle(builder, list->handles[1]);
-    reduct_rvsdg_origin_t* one =
-        reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, REDUCT_HANDLE_FROM_NUMBER(1.0))
-            ->output;
-    return reduct_rvsdg_node_new_simple_binary(builder->reduct, builder->scope->region, REDUCT_OPCODE_ADD, arg, one)
-        ->output;
+    reduct_rvsdg_origin_t* one = reduct_build_constant(builder, REDUCT_HANDLE_FROM_NUMBER(1.0));
+    return reduct_build_binary(builder, REDUCT_OPCODE_ADD, arg, one);
 }
 
 static reduct_rvsdg_origin_t* reduct_build_dec(reduct_builder_t* builder, reduct_list_t* list)
 {
     REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 2, "--: expected 1 argument");
     reduct_rvsdg_origin_t* arg = reduct_build_handle(builder, list->handles[1]);
-    reduct_rvsdg_origin_t* one =
-        reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, REDUCT_HANDLE_FROM_NUMBER(1.0))
-            ->output;
-    return reduct_rvsdg_node_new_simple_binary(builder->reduct, builder->scope->region, REDUCT_OPCODE_SUB, arg, one)
-        ->output;
+    reduct_rvsdg_origin_t* one = reduct_build_constant(builder, REDUCT_HANDLE_FROM_NUMBER(1.0));
+    return reduct_build_binary(builder, REDUCT_OPCODE_SUB, arg, one);
 }
 
 static reduct_rvsdg_origin_t* reduct_build_comparison_internal(reduct_builder_t* builder, reduct_list_t* list,
     size_t index, reduct_opcode_t op, reduct_rvsdg_origin_t* left)
 {
     reduct_rvsdg_origin_t* right = reduct_build_handle(builder, list->handles[index]);
-    reduct_rvsdg_origin_t* cmp =
-        reduct_rvsdg_node_new_simple_binary(builder->reduct, builder->scope->region, op, left, right)->output;
+    reduct_rvsdg_origin_t* cmp = reduct_build_binary(builder, op, left, right);
 
     if (index == list->length - 1)
     {
         return cmp;
     }
 
-    reduct_rvsdg_node_t* gamma = reduct_rvsdg_node_new_gamma(builder->reduct, builder->scope->region);
-    reduct_rvsdg_edge_connect(builder->reduct, cmp, reduct_rvsdg_node_get_input(gamma, 0));
+    reduct_rvsdg_node_t* gamma = reduct_build_gamma(builder, cmp);
+    reduct_rvsdg_region_t* falsyRegion = reduct_rvsdg_node_gamma_region(gamma, false);
+    reduct_rvsdg_region_t* truthyRegion = reduct_rvsdg_node_gamma_region(gamma, true);
 
     reduct_rvsdg_edge_connect(builder->reduct,
-        reduct_rvsdg_node_new_simple_constant(builder->reduct, gamma->firstRegion, REDUCT_HANDLE_FALSE(builder->reduct))
-            ->output,
-        gamma->firstRegion->result);
+        reduct_build_constant_in(builder, falsyRegion, REDUCT_HANDLE_FALSE(builder->reduct)), falsyRegion->result);
 
     {
         reduct_builder_scope_t scope;
-        reduct_builder_enter_scope(builder, &scope, gamma->firstRegion->next, NULL);
+        reduct_builder_enter_scope(builder, &scope, truthyRegion, NULL);
         reduct_rvsdg_origin_t* next = reduct_build_comparison_internal(builder, list, index + 1, op,
             reduct_builder_resolve_origin(builder, &scope, right));
-        reduct_rvsdg_edge_connect(builder->reduct, next, gamma->firstRegion->next->result);
+        reduct_rvsdg_edge_connect(builder->reduct, next, truthyRegion->result);
         reduct_builder_exit_scope(builder);
     }
 
@@ -660,30 +652,29 @@ static reduct_rvsdg_origin_t* reduct_build_cond_internal(reduct_builder_t* build
 {
     if (index == list->length)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-            REDUCT_HANDLE_NIL(builder->reduct))
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
     }
 
     reduct_list_t* pair = reduct_build_get_pair(builder, list->handles[index], "cond");
     reduct_rvsdg_origin_t* cond = reduct_build_handle(builder, pair->handles[0]);
 
-    reduct_rvsdg_node_t* gamma = reduct_rvsdg_node_new_gamma(builder->reduct, builder->scope->region);
-    reduct_rvsdg_edge_connect(builder->reduct, cond, reduct_rvsdg_node_get_input(gamma, 0));
+    reduct_rvsdg_node_t* gamma = reduct_build_gamma(builder, cond);
+    reduct_rvsdg_region_t* falsyRegion = reduct_rvsdg_node_gamma_region(gamma, false);
+    reduct_rvsdg_region_t* truthyRegion = reduct_rvsdg_node_gamma_region(gamma, true);
 
     {
         reduct_builder_scope_t scope;
-        reduct_builder_enter_scope(builder, &scope, gamma->firstRegion, NULL);
+        reduct_builder_enter_scope(builder, &scope, falsyRegion, NULL);
         reduct_rvsdg_origin_t* res = reduct_build_cond_internal(builder, list, index + 1);
-        reduct_rvsdg_edge_connect(builder->reduct, res, gamma->firstRegion->result);
+        reduct_rvsdg_edge_connect(builder->reduct, res, falsyRegion->result);
         reduct_builder_exit_scope(builder);
     }
 
     {
         reduct_builder_scope_t scope;
-        reduct_builder_enter_scope(builder, &scope, gamma->firstRegion->next, NULL);
+        reduct_builder_enter_scope(builder, &scope, truthyRegion, NULL);
         reduct_rvsdg_origin_t* res = reduct_build_handle(builder, pair->handles[1]);
-        reduct_rvsdg_edge_connect(builder->reduct, res, gamma->firstRegion->next->result);
+        reduct_rvsdg_edge_connect(builder->reduct, res, truthyRegion->result);
         reduct_builder_exit_scope(builder);
     }
 
@@ -706,27 +697,26 @@ static reduct_rvsdg_origin_t* reduct_build_match_internal(reduct_builder_t* buil
     reduct_list_t* pair = reduct_build_get_pair(builder, list->handles[index], "match");
     reduct_rvsdg_origin_t* caseVal = reduct_build_handle(builder, pair->handles[0]);
 
-    reduct_rvsdg_origin_t* cmp =
-        reduct_rvsdg_node_new_simple_binary(builder->reduct, builder->scope->region, REDUCT_OPCODE_EQ, target, caseVal)
-            ->output;
+    reduct_rvsdg_origin_t* cmp = reduct_build_binary(builder, REDUCT_OPCODE_EQ, target, caseVal);
 
-    reduct_rvsdg_node_t* gamma = reduct_rvsdg_node_new_gamma(builder->reduct, builder->scope->region);
-    reduct_rvsdg_edge_connect(builder->reduct, cmp, reduct_rvsdg_node_get_input(gamma, 0));
+    reduct_rvsdg_node_t* gamma = reduct_build_gamma(builder, cmp);
+    reduct_rvsdg_region_t* falsyRegion = reduct_rvsdg_node_gamma_region(gamma, false);
+    reduct_rvsdg_region_t* truthyRegion = reduct_rvsdg_node_gamma_region(gamma, true);
 
     {
         reduct_builder_scope_t scope;
-        reduct_builder_enter_scope(builder, &scope, gamma->firstRegion, NULL);
+        reduct_builder_enter_scope(builder, &scope, falsyRegion, NULL);
         reduct_rvsdg_origin_t* res = reduct_build_match_internal(builder, list, index + 1,
             reduct_builder_resolve_origin(builder, &scope, target));
-        reduct_rvsdg_edge_connect(builder->reduct, res, gamma->firstRegion->result);
+        reduct_rvsdg_edge_connect(builder->reduct, res, falsyRegion->result);
         reduct_builder_exit_scope(builder);
     }
 
     {
         reduct_builder_scope_t scope;
-        reduct_builder_enter_scope(builder, &scope, gamma->firstRegion->next, NULL);
+        reduct_builder_enter_scope(builder, &scope, truthyRegion, NULL);
         reduct_rvsdg_origin_t* res = reduct_build_handle(builder, pair->handles[1]);
-        reduct_rvsdg_edge_connect(builder->reduct, res, gamma->firstRegion->next->result);
+        reduct_rvsdg_edge_connect(builder->reduct, res, truthyRegion->result);
         reduct_builder_exit_scope(builder);
     }
 
@@ -982,20 +972,20 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_atom(reduct_builder_t
 
     if (REDUCT_HANDLE_IS_NUMBER_SHAPED(handle))
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, handle)->output;
+        return reduct_build_constant(builder, handle);
     }
 
     reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
     if (atom->flags & REDUCT_ATOM_FLAG_QUOTED || reduct_atom_is_intrinsic(builder->reduct, atom) ||
         reduct_atom_is_native(builder->reduct, atom))
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, handle)->output;
+        return reduct_build_constant(builder, handle);
     }
 
     reduct_builder_local_t* local = reduct_builder_resolve_local(builder, builder->scope, atom);
     if (local != NULL)
     {
-        REDUCT_BUILD_ERROR_ASSERT(builder, local->value != NULL, "symbol '%.*s' is not yet defined", atom->length,
+        REDUCT_BUILD_ERROR_ASSERT(builder, local->value != NULL, "symbol '%.*s' is not yet defined", (int)atom->length,
             atom->string);
         return local->value;
     }
@@ -1003,33 +993,26 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_atom(reduct_builder_t
     atom = reduct_atom_ensure_interned(builder->reduct, atom);
     if (atom == builder->eAtom)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, REDUCT_HANDLE_E())
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_E());
     }
     if (atom == builder->piAtom)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, REDUCT_HANDLE_PI())
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_PI());
     }
     if (atom == builder->nilAtom)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-            REDUCT_HANDLE_NIL(builder->reduct))
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
     }
     if (atom == builder->trueAtom)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region, REDUCT_HANDLE_TRUE())
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_TRUE());
     }
     if (atom == builder->falseAtom)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-            REDUCT_HANDLE_FALSE(builder->reduct))
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_FALSE(builder->reduct));
     }
 
-    REDUCT_BUILD_ERROR(builder, handle, "unknown symbol '%.*s'", atom->length, atom->string);
+    REDUCT_BUILD_ERROR(builder, handle, "unknown symbol '%.*s'", (int)atom->length, atom->string);
 }
 
 static inline bool reduct_builder_is_data(reduct_builder_t* builder, reduct_handle_t handle)
@@ -1068,9 +1051,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_list(reduct_builder_t
 
     if (list->length == 0)
     {
-        return reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-            REDUCT_HANDLE_NIL(builder->reduct))
-            ->output;
+        return reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
     }
 
     reduct_handle_t head = list->handles[0];
@@ -1086,16 +1067,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_list(reduct_builder_t
     }
 
     reduct_rvsdg_origin_t* callable = reduct_build_handle(builder, head);
-    reduct_rvsdg_node_t* call = reduct_rvsdg_node_new_call(builder->reduct, builder->scope->region, callable);
-
-    for (uint32_t i = 1; i < list->length; i++)
-    {
-        reduct_rvsdg_origin_t* arg = reduct_build_handle(builder, list->handles[i]);
-        reduct_rvsdg_user_t* input = reduct_rvsdg_node_add_input(builder->reduct, call);
-        reduct_rvsdg_edge_connect(builder->reduct, arg, input);
-    }
-
-    return call->output;
+    return reduct_build_call(builder, callable, list, 1);
 }
 
 static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, reduct_handle_t handle)
@@ -1128,13 +1100,14 @@ static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, red
 
     if (builder->lastItem != NULL)
     {
-        reduct_item_t* outItem = REDUCT_CONTAINER_OF(out, reduct_item_t, rvsdgOrigin);
-        reduct_item_t* ownerItem = out->ownerKind == REDUCT_RVSDG_OWNER_NODE
-            ? REDUCT_CONTAINER_OF(out->node, reduct_item_t, rvsdgNode)
-            : REDUCT_CONTAINER_OF(out->region, reduct_item_t, rvsdgRegion);
-        if (reduct_site_is_none(outItem->site))
+        reduct_item_t* originItem = REDUCT_RVSDG_ORIGIN_TO_ITEM(out);
+        reduct_rvsdg_node_t* owner = reduct_rvsdg_origin_node(out);
+        reduct_item_t* ownerItem = owner != NULL ? REDUCT_RVSDG_NODE_TO_ITEM(owner)
+                                                 : REDUCT_RVSDG_REGION_TO_ITEM(reduct_rvsdg_origin_region(out));
+
+        if (reduct_site_is_none(originItem->site))
         {
-            outItem->site = builder->lastItem->site;
+            originItem->site = builder->lastItem->site;
         }
         if (reduct_site_is_none(ownerItem->site))
         {
@@ -1158,9 +1131,7 @@ static reduct_rvsdg_origin_t* reduct_build_generic_list(reduct_builder_t* builde
 
     for (uint32_t i = startIdx; i < listPtr->length; i++)
     {
-        reduct_rvsdg_origin_t* input = reduct_build_handle(builder, listPtr->handles[i]);
-        reduct_rvsdg_user_t* user = reduct_rvsdg_node_add_input(builder->reduct, node);
-        reduct_rvsdg_edge_connect(builder->reduct, input, user);
+        reduct_rvsdg_node_connect_input(builder->reduct, node, reduct_build_handle(builder, listPtr->handles[i]));
     }
 
     return node->output;
@@ -1184,9 +1155,7 @@ static reduct_rvsdg_origin_t* reduct_build_generic_block(reduct_builder_t* build
 
     if (last == NULL)
     {
-        last = reduct_rvsdg_node_new_simple_constant(builder->reduct, builder->scope->region,
-            REDUCT_HANDLE_NIL(builder->reduct))
-                   ->output;
+        last = reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
     }
 
     return last;
@@ -1210,9 +1179,7 @@ REDUCT_API reduct_handle_t reduct_build(reduct_t* reduct, reduct_handle_t ast)
     };
 
     reduct_rvsdg_node_t* lambda = reduct_rvsdg_node_new_lambda(builder.reduct, NULL);
-    reduct_item_t* lambdaItem = REDUCT_CONTAINER_OF(lambda, reduct_item_t, rvsdgNode);
-    reduct_item_t* astItem = REDUCT_HANDLE_TO_ITEM(ast);
-    lambdaItem->site = astItem->site;
+    REDUCT_RVSDG_NODE_TO_ITEM(lambda)->site = REDUCT_HANDLE_TO_ITEM(ast)->site;
 
     reduct_builder_scope_t scope;
     reduct_builder_enter_scope(&builder, &scope, lambda->firstRegion, lambda);

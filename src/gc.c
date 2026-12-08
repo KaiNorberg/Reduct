@@ -128,7 +128,7 @@ REDUCT_API void reduct_gc(reduct_t* reduct)
     }
     for (uint32_t j = 0; j < reduct->eval.frameCount; j++)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(reduct->eval.frames[j].closure, reduct_item_t, closure));
+        reduct_item_mark(REDUCT_CLOSURE_TO_ITEM(reduct->eval.frames[j].closure));
     }
 
     reduct->item.freeList = NULL;
@@ -154,7 +154,7 @@ REDUCT_API void reduct_gc(reduct_t* reduct)
             }
             for (uint32_t j = 0; j < thread->eval.frameCount; j++)
             {
-                reduct_item_mark(REDUCT_CONTAINER_OF(thread->eval.frames[j].closure, reduct_item_t, closure));
+                reduct_item_mark(REDUCT_CLOSURE_TO_ITEM(thread->eval.frames[j].closure));
             }
 
             thread->item.freeList = NULL;

@@ -63,6 +63,14 @@ typedef struct reduct_list
 } reduct_list_t;
 
 /**
+ * @brief Get the item that contains a list.
+ *
+ * @param _list Pointer to the list.
+ * @return Pointer to the containing item.
+ */
+#define REDUCT_LIST_TO_ITEM(_list) REDUCT_CONTAINER_OF(_list, reduct_item_t, list)
+
+/**
  * @brief A key-value pair for creating association lists.
  * @struct reduct_list_entry_t
  */

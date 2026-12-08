@@ -69,13 +69,13 @@ static reduct_handle_t reduct_parse_dot_finalize(reduct_parse_ctx_t* ctx, reduct
 {
     if (REDUCT_HANDLE_IS_NIL(target))
     {
-        reduct_item_t* pathItem = REDUCT_CONTAINER_OF(path, reduct_item_t, list);
+        reduct_item_t* pathItem = REDUCT_LIST_TO_ITEM(path);
         REDUCT_PARSE_ERROR(ctx, ctx->module->buffer + pathItem->site.offset, "dot notation: missing target");
     }
 
     reduct_list_t* wrapper = reduct_list_new(ctx->reduct, 3);
-    reduct_item_t* wrapperItem = REDUCT_CONTAINER_OF(wrapper, reduct_item_t, list);
-    reduct_item_t* pathItem = REDUCT_CONTAINER_OF(path, reduct_item_t, list);
+    reduct_item_t* wrapperItem = REDUCT_LIST_TO_ITEM(wrapper);
+    reduct_item_t* pathItem = REDUCT_LIST_TO_ITEM(path);
     wrapperItem->site = pathItem->site;
 
     wrapper->handles[0] = REDUCT_HANDLE_CREATE_SYMBOL(ctx->reduct, "get-in");
@@ -345,7 +345,7 @@ static reduct_parse_precedence_t reduct_parse_get_precedence(reduct_parse_ctx_t*
         break;
     }
 
-    const char* ptr = ctx->module->buffer + REDUCT_CONTAINER_OF(atom, reduct_item_t, atom)->site.offset;
+    const char* ptr = ctx->module->buffer + REDUCT_ATOM_TO_ITEM(atom)->site.offset;
     REDUCT_PARSE_ERROR(ctx, ptr, "unexpected operator '%.*s'", (int)atom->length, atom->string);
 }
 
@@ -368,7 +368,7 @@ static reduct_handle_t reduct_parse_infix_transform_recursive(reduct_parse_ctx_t
         reduct_list_t* call = reduct_list_new(ctx->reduct, 2);
         call->handles[0] = first;
         call->handles[1] = operand;
-        left = REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(call, reduct_item_t, list));
+        left = REDUCT_HANDLE_FROM_ITEM(REDUCT_LIST_TO_ITEM(call));
     }
     else
     {
@@ -400,7 +400,7 @@ static reduct_handle_t reduct_parse_infix_transform_recursive(reduct_parse_ctx_t
         call->handles[0] = op;
         call->handles[1] = left;
         call->handles[2] = right;
-        left = REDUCT_HANDLE_FROM_ITEM(REDUCT_CONTAINER_OF(call, reduct_item_t, list));
+        left = REDUCT_HANDLE_FROM_ITEM(REDUCT_LIST_TO_ITEM(call));
     }
 
     return left;
@@ -453,7 +453,7 @@ static inline reduct_atom_t* reduct_parse_quoted_atom(reduct_parse_ctx_t* ctx)
     size_t len = (size_t)(ctx->ptr - start);
     reduct_atom_t* atom = reduct_atom_lookup(ctx->reduct, start, len, REDUCT_ATOM_LOOKUP_QUOTED);
 
-    reduct_item_t* item = REDUCT_CONTAINER_OF(atom, reduct_item_t, atom);
+    reduct_item_t* item = REDUCT_ATOM_TO_ITEM(atom);
     item->site = (reduct_site_t){.offset = (uint32_t)(start - ctx->module->buffer), .moduleId = ctx->module->id};
 
     if (*ctx->ptr == '"')
@@ -483,7 +483,7 @@ static inline reduct_atom_t* reduct_parse_unquoted_atom(reduct_parse_ctx_t* ctx)
 
     reduct_atom_t* atom = reduct_atom_lookup(ctx->reduct, start, len, REDUCT_ATOM_LOOKUP_NONE);
 
-    reduct_item_t* item = REDUCT_CONTAINER_OF(atom, reduct_item_t, atom);
+    reduct_item_t* item = REDUCT_ATOM_TO_ITEM(atom);
     item->site = (reduct_site_t){.offset = (uint32_t)(start - ctx->module->buffer), .moduleId = ctx->module->id};
 
     return atom;
@@ -523,7 +523,7 @@ static inline reduct_list_t* reduct_parse_list(reduct_parse_ctx_t* ctx, char exp
     }
 
     reduct_list_t* list = reduct_list_new_handles(ctx->reduct, count, handles);
-    reduct_item_t* listItem = REDUCT_CONTAINER_OF(list, reduct_item_t, list);
+    reduct_item_t* listItem = REDUCT_LIST_TO_ITEM(list);
     listItem->site = (reduct_site_t){.offset = (uint32_t)position, .moduleId = ctx->module->id};
 
     REDUCT_SCRATCH_PUT(ctx->reduct, handles);
@@ -556,7 +556,7 @@ static inline reduct_handle_t reduct_parse_input(reduct_t* reduct, reduct_module
     }
 
     reduct_list_t* wrapper = reduct_list_new(reduct, list->length + 1);
-    reduct_item_t* wrapperItem = REDUCT_CONTAINER_OF(wrapper, reduct_item_t, list);
+    reduct_item_t* wrapperItem = REDUCT_LIST_TO_ITEM(wrapper);
     wrapperItem->site = (reduct_site_t){.offset = 0, .moduleId = module->id};
 
     wrapper->handles[0] = REDUCT_HANDLE_CREATE_SYMBOL(reduct, "do");

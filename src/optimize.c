@@ -32,30 +32,35 @@ static reduct_rvsdg_origin_t* reduct_optimize_localize_origin(reduct_t* reduct, 
         return NULL;
     }
 
-    reduct_rvsdg_region_t* originRegion = NULL;
-    if (remoteOrigin->ownerKind == REDUCT_RVSDG_OWNER_NODE)
-    {
-        originRegion = remoteOrigin->node->parent;
-    }
-    else if (remoteOrigin->ownerKind == REDUCT_RVSDG_OWNER_REGION)
-    {
-        originRegion = remoteOrigin->region;
-    }
-
-    if (originRegion == targetRegion)
+    if (reduct_rvsdg_origin_region(remoteOrigin) == targetRegion)
     {
         return remoteOrigin;
     }
 
-    if (remoteOrigin->ownerKind == REDUCT_RVSDG_OWNER_NODE &&
-        remoteOrigin->node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+    reduct_handle_t constant;
+    if (reduct_rvsdg_origin_constant(remoteOrigin, &constant))
     {
-        reduct_rvsdg_node_t* localConst =
-            reduct_rvsdg_node_new_simple_constant(reduct, targetRegion, remoteOrigin->node->constant);
-        return localConst->output;
+        return reduct_rvsdg_node_new_simple_constant(reduct, targetRegion, constant)->output;
     }
 
     return reduct_rvsdg_region_lift_origin(reduct, targetRegion, remoteOrigin);
+}
+
+static bool reduct_optimize_constant_is_pure(reduct_t* reduct, reduct_handle_t constant)
+{
+    if (!REDUCT_HANDLE_IS_ATOM_LIKE(constant))
+    {
+        return true;
+    }
+
+    reduct_atom_t* atom = reduct_handle_as_atom(reduct, constant);
+    if (!reduct_atom_is_native(reduct, atom))
+    {
+        return true;
+    }
+
+    // Native bindings whose name ends in a bang are side effecting.
+    return atom->length == 0 || atom->string[atom->length - 1] != '!';
 }
 
 static bool reduct_optimize_node_is_pure(reduct_t* reduct, reduct_rvsdg_node_t* node)
@@ -63,41 +68,24 @@ static bool reduct_optimize_node_is_pure(reduct_t* reduct, reduct_rvsdg_node_t* 
     assert(reduct != NULL);
     assert(node != NULL);
 
-    if (node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+    if (reduct_rvsdg_node_is_constant(node))
     {
-        if (!REDUCT_HANDLE_IS_ATOM_LIKE(node->constant))
-        {
-            return true;
-        }
-
-        reduct_atom_t* atom = reduct_handle_as_atom(reduct, node->constant);
-        if (!reduct_atom_is_native(reduct, atom))
-        {
-            return true;
-        }
-
-        if (atom->length > 0 && atom->string[atom->length - 1] == '!')
-        {
-            return false;
-        }
-
-        return true;
+        return reduct_optimize_constant_is_pure(reduct, node->constant);
     }
 
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
+    if (!reduct_rvsdg_node_is_opcode(node))
     {
         return true;
     }
 
     if (REDUCT_OPCODE_IS_CALL(node->opcode))
     {
-        reduct_rvsdg_node_t* callable = reduct_rvsdg_node_get_input_node(node, 0);
-        if (callable == NULL || callable->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+        reduct_handle_t callable;
+        if (!reduct_rvsdg_node_input_constant(node, 0, &callable))
         {
             return true;
         }
-
-        return reduct_optimize_node_is_pure(reduct, callable);
+        return reduct_optimize_constant_is_pure(reduct, callable);
     }
 
     return true;
@@ -105,8 +93,19 @@ static bool reduct_optimize_node_is_pure(reduct_t* reduct, reduct_rvsdg_node_t* 
 
 static inline void reduct_optimize_inherit_site(reduct_rvsdg_node_t* node, reduct_rvsdg_node_t* from)
 {
-    REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode)->site =
-        REDUCT_CONTAINER_OF(from, reduct_item_t, rvsdgNode)->site;
+    REDUCT_RVSDG_NODE_TO_ITEM(node)->site = REDUCT_RVSDG_NODE_TO_ITEM(from)->site;
+}
+
+static inline reduct_rvsdg_origin_t* reduct_optimize_new_constant(reduct_t* reduct, reduct_rvsdg_region_t* region,
+    reduct_handle_t value)
+{
+    return reduct_rvsdg_node_new_simple_constant(reduct, region, value)->output;
+}
+
+static inline reduct_rvsdg_origin_t* reduct_optimize_new_binary(reduct_t* reduct, reduct_rvsdg_region_t* region,
+    reduct_opcode_t opcode, reduct_rvsdg_origin_t* left, reduct_rvsdg_origin_t* right)
+{
+    return reduct_rvsdg_node_new_simple_binary(reduct, region, opcode, left, right)->output;
 }
 
 static bool reduct_optimize_constant_folding(reduct_t* reduct, reduct_rvsdg_node_t* node)
@@ -119,42 +118,23 @@ static bool reduct_optimize_constant_folding(reduct_t* reduct, reduct_rvsdg_node
         return false;
     }
 
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
+    if (!reduct_rvsdg_node_is_opcode(node))
     {
         return false;
     }
 
-    bool allConstants = true;
-    for (uint8_t i = 0; i < node->inputCount; i++)
+    for (uint16_t i = 0; i < node->inputCount; i++)
     {
-        reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(node, i);
-        if (input == NULL || input->edge == NULL || input->edge->origin == NULL)
+        if (!reduct_rvsdg_origin_constant(reduct_rvsdg_node_input_source(node, i), NULL))
         {
-            allConstants = false;
-            break;
+            return false;
         }
-
-        reduct_rvsdg_origin_t* resolved = reduct_rvsdg_resolve_origin(input->edge->origin);
-
-        if (resolved == NULL || resolved->ownerKind != REDUCT_RVSDG_OWNER_NODE ||
-            resolved->node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
-        {
-            allConstants = false;
-            break;
-        }
-    }
-
-    if (!allConstants)
-    {
-        return false;
     }
 
     REDUCT_SCRATCH_GET(reduct, args, reduct_handle_t, node->inputCount);
-    for (uint8_t i = 0; i < node->inputCount; i++)
+    for (uint16_t i = 0; i < node->inputCount; i++)
     {
-        reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(node, i);
-        reduct_rvsdg_origin_t* resolved = reduct_rvsdg_resolve_origin(input->edge->origin);
-        args[i] = resolved->node->constant;
+        reduct_rvsdg_origin_constant(reduct_rvsdg_node_input_source(node, i), &args[i]);
     }
 
     reduct_handle_t result = REDUCT_HANDLE_NIL(reduct);
@@ -189,29 +169,15 @@ static bool reduct_optimize_constant_folding(reduct_t* reduct, reduct_rvsdg_node
 
     if (!REDUCT_ERROR_SUCCESS(&error))
     {
-        reduct_error_raise(reduct, reduct_site_from_item(REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode)),
-            error.type, "%s", error.message);
+        reduct_error_raise(reduct, reduct_site_from_item(REDUCT_RVSDG_NODE_TO_ITEM(node)), error.type, "%s",
+            error.message);
     }
 
-    reduct_rvsdg_node_t* resultNode = reduct_rvsdg_node_new_simple_constant(reduct, node->parent, result);
+    reduct_rvsdg_node_t* resultNode = reduct_rvsdg_node_new_simple_constant(reduct, node->region, result);
     reduct_optimize_inherit_site(resultNode, node);
     reduct_rvsdg_origin_redirect_users(node->output, resultNode->output);
 
     return true;
-}
-
-static size_t reduct_optimize_count_origins(reduct_rvsdg_region_t* region)
-{
-    size_t count = region->argumentCount;
-    for (reduct_rvsdg_node_t* node = region->firstNode; node != NULL; node = node->next)
-    {
-        count += 1;
-        for (reduct_rvsdg_region_t* sub = node->firstRegion; sub != NULL; sub = sub->next)
-        {
-            count += reduct_optimize_count_origins(sub);
-        }
-    }
-    return count;
 }
 
 static void reduct_optimize_clone_node_structure(reduct_t* reduct, reduct_rvsdg_node_t* oldNode,
@@ -227,18 +193,18 @@ static void reduct_optimize_clone_node_structure(reduct_t* reduct, reduct_rvsdg_
         reduct_rvsdg_region_add_node(newParentRegion, newNode);
     }
 
-    if (oldNode->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
+    if (reduct_rvsdg_node_is_opcode(oldNode))
     {
         newNode->opcode = oldNode->opcode;
     }
-    else if (oldNode->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+    else if (reduct_rvsdg_node_is_constant(oldNode))
     {
         newNode->constant = oldNode->constant;
     }
 
-    oldNode->output->map = newNode->output;
+    oldNode->output->scratch = newNode->output;
 
-    for (uint8_t i = 0; i < oldNode->inputCount; i++)
+    for (uint16_t i = 0; i < oldNode->inputCount; i++)
     {
         reduct_rvsdg_node_add_input(reduct, newNode);
     }
@@ -250,7 +216,7 @@ static void reduct_optimize_clone_node_structure(reduct_t* reduct, reduct_rvsdg_
         for (reduct_rvsdg_origin_t* oldArg = oldSub->firstArgument; oldArg != NULL; oldArg = oldArg->next)
         {
             reduct_rvsdg_origin_t* newArg = reduct_rvsdg_region_add_argument(reduct, newSub);
-            oldArg->map = newArg;
+            oldArg->scratch = newArg;
         }
 
         for (reduct_rvsdg_node_t* oldSubNode = oldSub->firstNode; oldSubNode != NULL; oldSubNode = oldSubNode->next)
@@ -262,50 +228,37 @@ static void reduct_optimize_clone_node_structure(reduct_t* reduct, reduct_rvsdg_
 
 static void reduct_optimize_clone_node_connect_edges(reduct_t* reduct, reduct_rvsdg_node_t* oldNode)
 {
-    reduct_rvsdg_origin_t* newOut = oldNode->output->map;
+    reduct_rvsdg_origin_t* newOut = oldNode->output->scratch;
     assert(newOut != NULL);
-    reduct_rvsdg_node_t* newNode = newOut->node;
 
-    for (uint8_t i = 0; i < oldNode->inputCount; i++)
+    reduct_rvsdg_node_t* newNode = reduct_rvsdg_origin_node(newOut);
+    assert(newNode != NULL);
+
+    for (uint16_t i = 0; i < oldNode->inputCount; i++)
     {
-        reduct_rvsdg_user_t* oldUser = reduct_rvsdg_node_get_input(oldNode, i);
-        if (oldUser == NULL || oldUser->edge == NULL || oldUser->edge->origin == NULL)
+        reduct_rvsdg_origin_t* oldOrigin = reduct_rvsdg_node_input_origin(oldNode, i);
+        if (oldOrigin == NULL)
         {
             continue;
         }
 
-        reduct_rvsdg_origin_t* oldOrigin = oldUser->edge->origin;
-        reduct_rvsdg_origin_t* newOrigin = oldOrigin->map;
+        reduct_rvsdg_origin_t* newOrigin = oldOrigin->scratch;
 
-        reduct_rvsdg_user_t* newUser = reduct_rvsdg_node_get_input(newNode, i);
+        reduct_rvsdg_user_t* newUser = reduct_rvsdg_node_input(newNode, i);
         assert(newUser != NULL);
 
-        if (newOrigin != NULL)
-        {
-            reduct_rvsdg_edge_connect(reduct, newOrigin, newUser);
-        }
-        else
-        {
-            reduct_rvsdg_edge_connect(reduct, oldOrigin, newUser);
-        }
+        reduct_rvsdg_edge_connect(reduct, newOrigin != NULL ? newOrigin : oldOrigin, newUser);
     }
 
     reduct_rvsdg_region_t* oldSub = oldNode->firstRegion;
     reduct_rvsdg_region_t* newSub = newNode->firstRegion;
     while (oldSub != NULL)
     {
-        if (oldSub->result != NULL && oldSub->result->edge != NULL && oldSub->result->edge->origin != NULL)
+        reduct_rvsdg_origin_t* oldRes = reduct_rvsdg_user_origin(oldSub->result);
+        if (oldRes != NULL)
         {
-            reduct_rvsdg_origin_t* oldRes = oldSub->result->edge->origin;
-            reduct_rvsdg_origin_t* newRes = oldRes->map;
-            if (newRes != NULL)
-            {
-                reduct_rvsdg_edge_connect(reduct, newRes, newSub->result);
-            }
-            else
-            {
-                reduct_rvsdg_edge_connect(reduct, oldRes, newSub->result);
-            }
+            reduct_rvsdg_origin_t* newRes = oldRes->scratch;
+            reduct_rvsdg_edge_connect(reduct, newRes != NULL ? newRes : oldRes, newSub->result);
         }
 
         for (reduct_rvsdg_node_t* oldSubNode = oldSub->firstNode; oldSubNode != NULL; oldSubNode = oldSubNode->next)
@@ -318,35 +271,18 @@ static void reduct_optimize_clone_node_connect_edges(reduct_t* reduct, reduct_rv
     }
 }
 
-static void reduct_optimize_clear_map(reduct_rvsdg_region_t* region)
-{
-    for (reduct_rvsdg_origin_t* arg = region->firstArgument; arg != NULL; arg = arg->next)
-    {
-        arg->map = NULL;
-    }
-
-    for (reduct_rvsdg_node_t* node = region->firstNode; node != NULL; node = node->next)
-    {
-        node->output->map = NULL;
-        for (reduct_rvsdg_region_t* sub = node->firstRegion; sub != NULL; sub = sub->next)
-        {
-            reduct_optimize_clear_map(sub);
-        }
-    }
-}
-
 static bool reduct_optimize_function_inlining(reduct_t* reduct, reduct_rvsdg_node_t* node)
 {
     assert(reduct != NULL);
     assert(node != NULL);
 
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE || !REDUCT_OPCODE_IS_CALL(node->opcode))
+    if (!reduct_rvsdg_node_is_opcode(node) || !REDUCT_OPCODE_IS_CALL(node->opcode))
     {
         return false;
     }
 
-    reduct_rvsdg_node_t* callable = reduct_rvsdg_node_get_resolved_input_node(node, 0);
-    if (callable == NULL || callable->type != REDUCT_RVSDG_NODE_TYPE_LAMBDA)
+    reduct_rvsdg_node_t* callable = reduct_rvsdg_node_input_source_node(node, 0);
+    if (callable == NULL || !reduct_rvsdg_node_is_lambda(callable))
     {
         return false;
     }
@@ -357,65 +293,58 @@ static bool reduct_optimize_function_inlining(reduct_t* reduct, reduct_rvsdg_nod
         return false;
     }
 
-    uint16_t paramCount = (uint16_t)(body->argumentCount - callable->inputCount);
-    bool isVariadic = callable->flags & REDUCT_RVSDG_NODE_FLAGS_LAMBDA_VARIADIC;
+    uint16_t paramCount = reduct_rvsdg_node_lambda_arity(callable);
+    uint16_t argCount = (uint16_t)(node->inputCount - 1); // The first input holds the callable.
+    bool isVariadic = (callable->flags & REDUCT_RVSDG_NODE_FLAGS_LAMBDA_VARIADIC) != 0;
 
     if (isVariadic)
     {
-        REDUCT_ERROR_ASSERT(reduct, (uint16_t)(node->inputCount - 1) >= paramCount - 1,
-            "not enough arguments for variadic lambda");
+        REDUCT_ERROR_ASSERT(reduct, argCount >= paramCount - 1, "not enough arguments for variadic lambda");
     }
-    else if ((uint16_t)(node->inputCount - 1) != paramCount)
+    else if (argCount != paramCount)
     {
         return false;
     }
 
-    reduct_rvsdg_region_t* callerRegion = node->parent;
+    reduct_rvsdg_region_t* callerRegion = node->region;
     REDUCT_SCRATCH_GET(reduct, replacements, reduct_rvsdg_origin_t*, body->argumentCount);
 
-    reduct_rvsdg_origin_t* arg = body->firstArgument;
-    while (arg != NULL)
+    for (reduct_rvsdg_origin_t* arg = body->firstArgument; arg != NULL; arg = arg->next)
     {
-        reduct_rvsdg_origin_t* next = arg->next;
-        uint16_t capturedIndex;
+        uint16_t captureIndex;
+        uint16_t parameterIndex;
         reduct_rvsdg_origin_t* replacement = NULL;
 
-        if (reduct_rvsdg_node_argument_to_input(body, arg->index, &capturedIndex))
+        if (reduct_rvsdg_region_capture_index(body, arg->index, &captureIndex))
         {
-            reduct_rvsdg_origin_t* capturedOrigin = reduct_rvsdg_node_get_input_origin(callable, capturedIndex);
-
-            capturedOrigin = reduct_rvsdg_resolve_origin(capturedOrigin);
-            replacement = reduct_optimize_localize_origin(reduct, callerRegion, capturedOrigin);
+            replacement = reduct_optimize_localize_origin(reduct, callerRegion,
+                reduct_rvsdg_node_input_source(callable, captureIndex));
         }
-        else if (isVariadic && arg->index == paramCount - 1)
+        else if (reduct_rvsdg_region_parameter_index(body, arg->index, &parameterIndex))
         {
-            reduct_rvsdg_node_t* listNode =
-                reduct_rvsdg_node_new_simple_opcode(reduct, callerRegion, REDUCT_OPCODE_LIST);
-            for (uint16_t i = paramCount; i < node->inputCount; i++)
+            if (isVariadic && parameterIndex == paramCount - 1)
             {
-                reduct_rvsdg_user_t* input = reduct_rvsdg_node_add_input(reduct, listNode);
-                reduct_rvsdg_origin_t* argOrigin = reduct_rvsdg_node_get_input_origin(node, i);
-                reduct_rvsdg_edge_connect(reduct, argOrigin, input);
+                // The rest parameter receives a list of the remaining arguments.
+                reduct_rvsdg_node_t* listNode =
+                    reduct_rvsdg_node_new_simple_opcode(reduct, callerRegion, REDUCT_OPCODE_LIST);
+                for (uint16_t i = paramCount; i < node->inputCount; i++)
+                {
+                    reduct_rvsdg_node_connect_input(reduct, listNode, reduct_rvsdg_node_input_origin(node, i));
+                }
+                replacement = listNode->output;
             }
-            replacement = listNode->output;
-        }
-        else
-        {
-            if (arg->index < paramCount)
+            else
             {
-                replacement = reduct_rvsdg_node_get_input_origin(node, (uint16_t)(arg->index + 1));
+                replacement = reduct_rvsdg_node_input_origin(node, (uint16_t)(parameterIndex + 1));
             }
         }
 
         replacements[arg->index] = replacement;
-        arg = next;
     }
 
-    arg = body->firstArgument;
-    while (arg != NULL)
+    for (reduct_rvsdg_origin_t* arg = body->firstArgument; arg != NULL; arg = arg->next)
     {
-        arg->map = replacements[arg->index];
-        arg = arg->next;
+        arg->scratch = replacements[arg->index];
     }
 
     for (reduct_rvsdg_node_t* bodyNode = body->firstNode; bodyNode != NULL; bodyNode = bodyNode->next)
@@ -428,22 +357,13 @@ static bool reduct_optimize_function_inlining(reduct_t* reduct, reduct_rvsdg_nod
         reduct_optimize_clone_node_connect_edges(reduct, bodyNode);
     }
 
-    if (body->result->edge != NULL && body->result->edge->origin != NULL)
+    reduct_rvsdg_origin_t* result = reduct_rvsdg_user_origin(body->result);
+    if (result != NULL)
     {
-        reduct_rvsdg_origin_t* resultOld = body->result->edge->origin;
-        reduct_rvsdg_origin_t* resultNew = resultOld->map;
-
-        if (resultNew != NULL)
-        {
-            reduct_rvsdg_origin_redirect_users(node->output, resultNew);
-        }
-        else
-        {
-            reduct_rvsdg_origin_redirect_users(node->output, resultOld);
-        }
+        reduct_rvsdg_origin_redirect_users(node->output, result->scratch != NULL ? result->scratch : result);
     }
 
-    reduct_optimize_clear_map(body);
+    reduct_rvsdg_region_clear_scratch(body);
     reduct_rvsdg_node_delete(reduct, node);
 
     REDUCT_SCRATCH_PUT(reduct, replacements);
@@ -459,46 +379,44 @@ static reduct_handle_t reduct_optimize_alist_partial_from_node(reduct_t* reduct,
     assert(reduct != NULL);
     assert(node != NULL);
 
-    if (node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+    if (reduct_rvsdg_node_is_constant(node))
     {
         return node->constant;
     }
 
-    assert(node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE && node->opcode == REDUCT_OPCODE_LIST);
+    assert(reduct_rvsdg_node_has_opcode(node, REDUCT_OPCODE_LIST));
 
     reduct_list_t* list = reduct_list_new(reduct, node->inputCount);
 
     size_t i = 0;
     for (reduct_rvsdg_user_t* current = node->firstInput; current != NULL; current = current->next)
     {
-        if (current->edge == NULL || current->edge->origin == NULL ||
-            current->edge->origin->ownerKind != REDUCT_RVSDG_OWNER_NODE)
+        reduct_rvsdg_node_t* pairNode = reduct_rvsdg_origin_node(reduct_rvsdg_user_origin(current));
+        if (pairNode == NULL)
         {
             continue;
         }
 
-        reduct_rvsdg_node_t* pairNode = current->edge->origin->node;
-        if (pairNode->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+        if (reduct_rvsdg_node_is_constant(pairNode))
         {
             list->handles[i++] = pairNode->constant;
             continue;
         }
 
-        if (pairNode->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE || pairNode->opcode != REDUCT_OPCODE_LIST ||
-            pairNode->inputCount < 2)
+        if (!reduct_rvsdg_node_has_opcode(pairNode, REDUCT_OPCODE_LIST) || pairNode->inputCount < 2)
         {
             list->handles[i++] = REDUCT_HANDLE_FROM_RVSDG_ORIGIN(pairNode->output);
             continue;
         }
 
-        reduct_rvsdg_node_t* keyNode = reduct_rvsdg_node_get_input_node(pairNode, 0);
-        assert(keyNode != NULL && keyNode->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST);
+        reduct_rvsdg_node_t* keyNode = reduct_rvsdg_node_input_node(pairNode, 0);
+        assert(keyNode != NULL && reduct_rvsdg_node_is_constant(keyNode));
 
         reduct_list_t* pair = reduct_list_new(reduct, pairNode->inputCount);
         pair->handles[0] = keyNode->constant;
-        for (uint8_t v = 1; v < pairNode->inputCount; v++)
+        for (uint16_t v = 1; v < pairNode->inputCount; v++)
         {
-            pair->handles[v] = REDUCT_HANDLE_FROM_RVSDG_ORIGIN(reduct_rvsdg_node_get_input_origin(pairNode, v));
+            pair->handles[v] = REDUCT_HANDLE_FROM_RVSDG_ORIGIN(reduct_rvsdg_node_input_origin(pairNode, v));
         }
         list->handles[i++] = REDUCT_HANDLE_FROM_LIST(pair);
     }
@@ -521,18 +439,17 @@ static reduct_rvsdg_origin_t* reduct_optimize_handle_to_origin(reduct_t* reduct,
 
     if (!REDUCT_HANDLE_IS_LIST(handle))
     {
-        return reduct_rvsdg_node_new_simple_constant(reduct, parent, handle)->output;
+        return reduct_optimize_new_constant(reduct, parent, handle);
     }
 
     reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
     reduct_rvsdg_node_t* result = reduct_rvsdg_node_new_simple_opcode(reduct, parent, REDUCT_OPCODE_LIST);
     for (uint32_t i = 0; i < list->length; i++)
     {
-        reduct_rvsdg_origin_t* elementOrigin = reduct_optimize_handle_to_origin(reduct, list->handles[i], parent);
-        assert(elementOrigin != NULL);
+        reduct_rvsdg_origin_t* element = reduct_optimize_handle_to_origin(reduct, list->handles[i], parent);
+        assert(element != NULL);
 
-        reduct_rvsdg_user_t* user = reduct_rvsdg_node_add_input(reduct, result);
-        reduct_rvsdg_edge_connect(reduct, elementOrigin, user);
+        reduct_rvsdg_node_connect_input(reduct, result, element);
     }
     return result->output;
 }
@@ -611,34 +528,33 @@ static bool reduct_optimize_alist_is_keys_constant(reduct_t* reduct, reduct_rvsd
     assert(reduct != NULL);
     assert(node != NULL);
 
-    if (node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+    if (reduct_rvsdg_node_is_constant(node))
     {
         return true;
     }
 
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE || node->opcode != REDUCT_OPCODE_LIST)
+    if (!reduct_rvsdg_node_is_opcode(node) || node->opcode != REDUCT_OPCODE_LIST)
     {
         return false;
     }
 
     for (reduct_rvsdg_user_t* input = node->firstInput; input != NULL; input = input->next)
     {
-        if (input->edge == NULL || input->edge->origin == NULL ||
-            input->edge->origin->ownerKind != REDUCT_RVSDG_OWNER_NODE)
+        reduct_rvsdg_node_t* pair = reduct_rvsdg_origin_node(reduct_rvsdg_user_origin(input));
+        if (pair == NULL)
         {
             return false;
         }
 
-        reduct_rvsdg_node_t* pair = input->edge->origin->node;
-        if (pair->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE && pair->opcode == REDUCT_OPCODE_LIST)
+        if (reduct_rvsdg_node_has_opcode(pair, REDUCT_OPCODE_LIST))
         {
-            reduct_rvsdg_node_t* key = reduct_rvsdg_node_get_input_node(pair, 0);
-            if (key == NULL || key->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+            reduct_rvsdg_node_t* key = reduct_rvsdg_node_input_node(pair, 0);
+            if (key == NULL || !reduct_rvsdg_node_is_constant(key))
             {
                 return false;
             }
         }
-        else if (pair->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+        else if (!reduct_rvsdg_node_is_constant(pair))
         {
             return false;
         }
@@ -649,23 +565,13 @@ static bool reduct_optimize_alist_is_keys_constant(reduct_t* reduct, reduct_rvsd
 
 static bool reduct_optimize_is_const(reduct_t* reduct, reduct_rvsdg_origin_t* origin, double value)
 {
-    if (origin == NULL || origin->ownerKind != REDUCT_RVSDG_OWNER_NODE)
+    reduct_handle_t constant;
+    if (!reduct_rvsdg_origin_constant(origin, &constant) || !REDUCT_HANDLE_IS_NUMBER_SHAPED(constant))
     {
         return false;
     }
 
-    reduct_rvsdg_node_t* node = origin->node;
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
-    {
-        return false;
-    }
-
-    if (!REDUCT_HANDLE_IS_NUMBER_SHAPED(node->constant))
-    {
-        return false;
-    }
-
-    return reduct_handle_as_number(reduct, node->constant) == value;
+    return reduct_handle_as_number(reduct, constant) == value;
 }
 
 reduct_handle_t reduct_stdlib_merge(reduct_t* reduct, size_t argc, reduct_handle_t* argv);
@@ -681,8 +587,8 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
     assert(reduct != NULL);
     assert(node != NULL);
 
-    reduct_rvsdg_node_t* callable = reduct_rvsdg_node_get_input_node(node, 0);
-    if (callable == NULL || callable->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+    reduct_rvsdg_node_t* callable = reduct_rvsdg_node_input_node(node, 0);
+    if (callable == NULL || !reduct_rvsdg_node_is_constant(callable))
     {
         return NULL;
     }
@@ -696,22 +602,16 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
     reduct_atom_t* atom = reduct_handle_as_atom(reduct, callable->constant);
     if (atom->native == reduct_stdlib_merge)
     {
-        reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(node, 1);
+        reduct_rvsdg_user_t* input = reduct_rvsdg_node_input(node, 1);
         if (input == NULL)
         {
-            return reduct_rvsdg_node_new_simple_constant(reduct, node->parent, REDUCT_HANDLE_NIL(reduct))->output;
+            return reduct_optimize_new_constant(reduct, node->region, REDUCT_HANDLE_NIL(reduct));
         }
 
         for (reduct_rvsdg_user_t* current = input; current != NULL; current = current->next)
         {
-            if (current->edge == NULL || current->edge->origin == NULL ||
-                current->edge->origin->ownerKind != REDUCT_RVSDG_OWNER_NODE)
-            {
-                return NULL;
-            }
-
-            reduct_rvsdg_node_t* alist = current->edge->origin->node;
-            if (!reduct_optimize_alist_is_keys_constant(reduct, alist))
+            reduct_rvsdg_node_t* alist = reduct_rvsdg_origin_node(reduct_rvsdg_user_origin(current));
+            if (alist == NULL || !reduct_optimize_alist_is_keys_constant(reduct, alist))
             {
                 return NULL;
             }
@@ -721,21 +621,22 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
         REDUCT_SCRATCH_GET(reduct, args, reduct_handle_t, node->inputCount - 1);
         for (reduct_rvsdg_user_t* current = input; current != NULL; current = current->next)
         {
-            args[i] = reduct_optimize_alist_partial_from_node(reduct, current->edge->origin->node);
+            args[i] = reduct_optimize_alist_partial_from_node(reduct,
+                reduct_rvsdg_origin_node(reduct_rvsdg_user_origin(current)));
             i++;
         }
 
         reduct_handle_t result = reduct_stdlib_merge(reduct, node->inputCount - 1, &args[0]);
         REDUCT_SCRATCH_PUT(reduct, args);
 
-        return reduct_optimize_handle_to_origin(reduct, result, node->parent);
+        return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
     if (atom->native == reduct_stdlib_get_in)
     {
-        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_get_input_node(node, 1);
-        reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_get_input_node(node, 2);
+        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
+        reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_input_node(node, 2);
 
-        if (alistNode == NULL || pathNode == NULL || pathNode->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST ||
+        if (alistNode == NULL || pathNode == NULL || !reduct_rvsdg_node_is_constant(pathNode) ||
             !reduct_optimize_alist_is_keys_constant(reduct, alistNode))
         {
             return NULL;
@@ -746,8 +647,8 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
         reduct_handle_t defaultVal = REDUCT_HANDLE_NIL(reduct);
         if (node->inputCount == 4)
         {
-            reduct_rvsdg_node_t* defaultNode = reduct_rvsdg_node_get_input_node(node, 3);
-            if (defaultNode == NULL || defaultNode->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+            reduct_rvsdg_node_t* defaultNode = reduct_rvsdg_node_input_node(node, 3);
+            if (defaultNode == NULL || !reduct_rvsdg_node_is_constant(defaultNode))
             {
                 return NULL;
             }
@@ -762,13 +663,13 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
         }
 
         reduct_handle_t result = miss ? defaultVal : value;
-        return reduct_optimize_handle_to_origin(reduct, result, node->parent);
+        return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
     if (atom->native == reduct_stdlib_assoc_in)
     {
-        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_get_input_node(node, 1);
-        reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_get_input_node(node, 2);
-        reduct_rvsdg_node_t* valueNode = reduct_rvsdg_node_get_input_node(node, 3);
+        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
+        reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_input_node(node, 2);
+        reduct_rvsdg_node_t* valueNode = reduct_rvsdg_node_input_node(node, 3);
 
         if (alistNode == NULL || pathNode == NULL || valueNode == NULL ||
             pathNode->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST ||
@@ -796,12 +697,12 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
         }
 
         reduct_handle_t result = reduct_assoc_in(reduct, alist, pathNode->constant, valueNode->constant);
-        return reduct_optimize_handle_to_origin(reduct, result, node->parent);
+        return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
     if (atom->native == reduct_stdlib_dissoc_in)
     {
-        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_get_input_node(node, 1);
-        reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_get_input_node(node, 2);
+        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
+        reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_input_node(node, 2);
 
         if (alistNode == NULL || pathNode == NULL || pathNode->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST ||
             !reduct_optimize_alist_is_keys_constant(reduct, alistNode))
@@ -828,13 +729,13 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
         }
 
         reduct_handle_t result = reduct_dissoc_in(reduct, alist, pathNode->constant);
-        return reduct_optimize_handle_to_origin(reduct, result, node->parent);
+        return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
     if (atom->native == reduct_stdlib_update_in)
     {
-        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_get_input_node(node, 1);
-        reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_get_input_node(node, 2);
-        reduct_rvsdg_node_t* callableNode = reduct_rvsdg_node_get_input_node(node, 3);
+        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
+        reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_input_node(node, 2);
+        reduct_rvsdg_node_t* callableNode = reduct_rvsdg_node_input_node(node, 3);
 
         if (alistNode == NULL || pathNode == NULL || callableNode == NULL ||
             pathNode->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST ||
@@ -856,11 +757,11 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
         }
 
         reduct_handle_t result = reduct_update_in(reduct, alist, pathNode->constant, callableNode->constant);
-        return reduct_optimize_handle_to_origin(reduct, result, node->parent);
+        return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
     if (atom->native == reduct_stdlib_keys)
     {
-        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_get_input_node(node, 1);
+        reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
 
         if (alistNode == NULL || !reduct_optimize_alist_is_keys_constant(reduct, alistNode))
         {
@@ -869,22 +770,22 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
 
         reduct_handle_t alist = reduct_optimize_alist_partial_from_node(reduct, alistNode);
         reduct_handle_t result = reduct_keys(reduct, alist);
-        return reduct_optimize_handle_to_origin(reduct, result, node->parent);
+        return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
 
     // Handles other cases where enough, but not all, information is available at compile time.
     if (atom->native == reduct_stdlib_nth)
     {
-        reduct_rvsdg_node_t* handleNode = reduct_rvsdg_node_get_input_node(node, 1);
-        reduct_rvsdg_node_t* indexNode = reduct_rvsdg_node_get_input_node(node, 2);
-        reduct_rvsdg_node_t* defaultNode = reduct_rvsdg_node_get_input_node(node, 3);
+        reduct_rvsdg_node_t* handleNode = reduct_rvsdg_node_input_node(node, 1);
+        reduct_rvsdg_node_t* indexNode = reduct_rvsdg_node_input_node(node, 2);
+        reduct_rvsdg_node_t* defaultNode = reduct_rvsdg_node_input_node(node, 3);
 
         if (handleNode == NULL || indexNode == NULL)
         {
             return NULL;
         }
 
-        if (handleNode->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE || handleNode->opcode != REDUCT_OPCODE_LIST)
+        if (!reduct_rvsdg_node_has_opcode(handleNode, REDUCT_OPCODE_LIST))
         {
             return NULL;
         }
@@ -910,7 +811,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call(redu
             return NULL;
         }
 
-        reduct_rvsdg_node_t* elemNode = reduct_rvsdg_node_get_input_node(handleNode, indexVal);
+        reduct_rvsdg_node_t* elemNode = reduct_rvsdg_node_input_node(handleNode, indexVal);
         if (elemNode == NULL)
         {
             return NULL;
@@ -926,13 +827,13 @@ static bool reduct_optimize_algebraic_simplification(reduct_t* reduct, reduct_rv
     assert(reduct != NULL);
     assert(node != NULL);
 
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
+    if (!reduct_rvsdg_node_is_opcode(node))
     {
         return false;
     }
 
-    reduct_rvsdg_origin_t* left = reduct_rvsdg_node_get_input_origin(node, 0);
-    reduct_rvsdg_origin_t* right = (node->inputCount > 1) ? reduct_rvsdg_node_get_input_origin(node, 1) : NULL;
+    reduct_rvsdg_origin_t* left = reduct_rvsdg_node_input_origin(node, 0);
+    reduct_rvsdg_origin_t* right = (node->inputCount > 1) ? reduct_rvsdg_node_input_origin(node, 1) : NULL;
 
     reduct_rvsdg_origin_t* replacement = NULL;
 
@@ -980,15 +881,11 @@ static bool reduct_optimize_algebraic_simplification(reduct_t* reduct, reduct_rv
         }
         else if (reduct_optimize_is_const(reduct, right, 2.0))
         {
-            reduct_rvsdg_node_t* add =
-                reduct_rvsdg_node_new_simple_binary(reduct, node->parent, REDUCT_OPCODE_ADD, left, left);
-            replacement = add->output;
+            replacement = reduct_optimize_new_binary(reduct, node->region, REDUCT_OPCODE_ADD, left, left);
         }
         else if (reduct_optimize_is_const(reduct, left, 2.0))
         {
-            reduct_rvsdg_node_t* add =
-                reduct_rvsdg_node_new_simple_binary(reduct, node->parent, REDUCT_OPCODE_ADD, right, right);
-            replacement = add->output;
+            replacement = reduct_optimize_new_binary(reduct, node->region, REDUCT_OPCODE_ADD, right, right);
         }
     }
     break;
@@ -1020,9 +917,7 @@ static bool reduct_optimize_algebraic_simplification(reduct_t* reduct, reduct_rv
     {
         if (reduct_optimize_is_const(reduct, left, 0.0) || reduct_optimize_is_const(reduct, right, 0.0))
         {
-            reduct_rvsdg_node_t* zero =
-                reduct_rvsdg_node_new_simple_constant(reduct, node->parent, REDUCT_HANDLE_FROM_NUMBER(0.0));
-            replacement = zero->output;
+            replacement = reduct_optimize_new_constant(reduct, node->region, REDUCT_HANDLE_FROM_NUMBER(0.0));
         }
         else if (left != NULL && left == right)
         {
@@ -1042,9 +937,7 @@ static bool reduct_optimize_algebraic_simplification(reduct_t* reduct, reduct_rv
         }
         else if (left != NULL && left == right)
         {
-            reduct_rvsdg_node_t* zero =
-                reduct_rvsdg_node_new_simple_constant(reduct, node->parent, REDUCT_HANDLE_FROM_NUMBER(0.0));
-            replacement = zero->output;
+            replacement = reduct_optimize_new_constant(reduct, node->region, REDUCT_HANDLE_FROM_NUMBER(0.0));
         }
     }
     break;
@@ -1062,8 +955,7 @@ static bool reduct_optimize_algebraic_simplification(reduct_t* reduct, reduct_rv
     {
         if (left != NULL && left == right)
         {
-            replacement =
-                reduct_rvsdg_node_new_simple_constant(reduct, node->parent, REDUCT_HANDLE_FALSE(reduct))->output;
+            replacement = reduct_optimize_new_constant(reduct, node->region, REDUCT_HANDLE_FALSE(reduct));
         }
     }
     break;
@@ -1083,34 +975,31 @@ static bool reduct_optimize_algebraic_simplification(reduct_t* reduct, reduct_rv
 
 static bool reduct_optimize_common_node_elimination(reduct_t* reduct, reduct_rvsdg_node_t* node)
 {
-    if (node->parent == NULL)
+    if (node->region == NULL)
     {
         return false;
     }
 
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST && node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
+    if (!reduct_rvsdg_node_is_simple(node))
     {
         return false;
     }
 
     if (node->inputCount > 0)
     {
-        reduct_rvsdg_origin_t* origin = reduct_rvsdg_node_get_input_origin(node, 0);
+        reduct_rvsdg_origin_t* origin = reduct_rvsdg_node_input_origin(node, 0);
         if (origin != NULL)
         {
             reduct_rvsdg_edge_t* edge = origin->firstEdge;
             while (edge != NULL)
             {
-                if (edge->user->ownerKind == REDUCT_RVSDG_OWNER_NODE)
+                reduct_rvsdg_node_t* search = reduct_rvsdg_user_node(edge->user);
+                if (search != NULL && search != node && search->region == node->region &&
+                    reduct_rvsdg_node_is_identical(reduct, search, node))
                 {
-                    reduct_rvsdg_node_t* search = edge->user->node;
-                    if (search != node && search->parent == node->parent &&
-                        reduct_rvsdg_node_is_identical(reduct, search, node))
-                    {
-                        reduct_rvsdg_origin_redirect_users(node->output, search->output);
-                        reduct_rvsdg_node_delete(reduct, node);
-                        return true;
-                    }
+                    reduct_rvsdg_origin_redirect_users(node->output, search->output);
+                    reduct_rvsdg_node_delete(reduct, node);
+                    return true;
                 }
                 edge = edge->next;
             }
@@ -1118,7 +1007,7 @@ static bool reduct_optimize_common_node_elimination(reduct_t* reduct, reduct_rvs
         }
     }
 
-    reduct_rvsdg_node_t* search = node->parent->firstNode;
+    reduct_rvsdg_node_t* search = node->region->firstNode;
     while (search != NULL && search != node)
     {
         if (reduct_rvsdg_node_is_identical(reduct, search, node))
@@ -1135,107 +1024,118 @@ static bool reduct_optimize_common_node_elimination(reduct_t* reduct, reduct_rvs
 
 static bool reduct_optimize_gamma_folding(reduct_t* reduct, reduct_rvsdg_node_t* node)
 {
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_GAMMA)
+    if (!reduct_rvsdg_node_is_gamma(node))
     {
         return false;
     }
 
-    reduct_rvsdg_origin_t* predicate = reduct_rvsdg_node_get_input_origin(node, 0);
-    if (predicate == NULL || predicate->ownerKind != REDUCT_RVSDG_OWNER_NODE ||
-        predicate->node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST)
+    reduct_handle_t predicate;
+    if (!reduct_rvsdg_node_input_constant(node, 0, &predicate))
     {
         return false;
     }
 
-    reduct_rvsdg_region_t* target = node->firstRegion;
-    if (REDUCT_HANDLE_IS_TRUTHY(predicate->node->constant))
-    {
-        target = target->next;
-    }
+    reduct_rvsdg_region_t* taken = reduct_rvsdg_node_gamma_region(node, REDUCT_HANDLE_IS_TRUTHY(predicate));
+    assert(taken != NULL);
 
-    reduct_rvsdg_node_t* child = target->firstNode;
-    while (child != NULL)
+    for (reduct_rvsdg_node_t* child = taken->firstNode; child != NULL;)
     {
         reduct_rvsdg_node_t* next = child->next;
         reduct_rvsdg_region_remove_node(child);
-        reduct_rvsdg_region_add_node(node->parent, child);
+        reduct_rvsdg_region_add_node(node->region, child);
         child = next;
     }
 
-    reduct_rvsdg_origin_t* arg = target->firstArgument;
-    const reduct_rvsdg_node_info_t* info = reduct_rvsdg_node_get_info(node->type);
-
-    while (arg != NULL)
+    for (reduct_rvsdg_origin_t* arg = taken->firstArgument; arg != NULL; arg = arg->next)
     {
         uint16_t inputIndex;
-        if (reduct_rvsdg_node_argument_to_input(target, arg->index, &inputIndex))
+        if (!reduct_rvsdg_region_argument_to_input(taken, arg->index, &inputIndex))
         {
-            reduct_rvsdg_origin_t* inputOrigin = reduct_rvsdg_node_get_input_origin(node, inputIndex);
-            if (inputOrigin != NULL)
-            {
-                reduct_rvsdg_origin_redirect_users(arg, inputOrigin);
-            }
+            continue;
         }
-        arg = arg->next;
+
+        reduct_rvsdg_origin_t* inputOrigin = reduct_rvsdg_node_input_origin(node, inputIndex);
+        if (inputOrigin != NULL)
+        {
+            reduct_rvsdg_origin_redirect_users(arg, inputOrigin);
+        }
     }
 
-    if (target->result->edge != NULL)
+    reduct_rvsdg_origin_t* result = reduct_rvsdg_user_origin(taken->result);
+    if (result != NULL)
     {
-        reduct_rvsdg_origin_redirect_users(node->output, target->result->edge->origin);
+        reduct_rvsdg_origin_redirect_users(node->output, result);
     }
 
     reduct_rvsdg_node_delete(reduct, node);
     return true;
 }
 
+/**
+ * @brief Check whether an input of a node is passed to a region but used by none of them.
+ */
+static bool reduct_optimize_input_is_dead(reduct_rvsdg_node_t* node, uint16_t inputIndex)
+{
+    bool mapped = false;
+
+    for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
+    {
+        uint16_t argIndex;
+        if (!reduct_rvsdg_node_input_to_argument(node, region, inputIndex, &argIndex))
+        {
+            continue;
+        }
+
+        mapped = true;
+
+        reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_argument(region, argIndex);
+        if (arg != NULL && arg->edgeCount > 0)
+        {
+            return false;
+        }
+    }
+
+    return mapped;
+}
+
+static void reduct_optimize_remove_input_arguments(reduct_rvsdg_node_t* node, uint16_t inputIndex)
+{
+    for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
+    {
+        uint16_t argIndex;
+        if (!reduct_rvsdg_node_input_to_argument(node, region, inputIndex, &argIndex))
+        {
+            continue;
+        }
+
+        reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_argument(region, argIndex);
+        if (arg != NULL)
+        {
+            reduct_rvsdg_region_remove_argument(arg);
+        }
+    }
+}
+
 static bool reduct_optimize_dead_port_elimination(reduct_t* reduct, reduct_rvsdg_node_t* node)
 {
     bool changed = false;
 
-    for (int16_t i = node->inputCount - 1; i >= 0; i--)
+    for (int32_t i = (int32_t)node->inputCount - 1; i >= 0; i--)
     {
-        bool isDead = true;
-        bool mapsToAnyArg = false;
-
-        for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
+        if (!reduct_optimize_input_is_dead(node, (uint16_t)i))
         {
-            uint16_t argIndex;
-            if (reduct_rvsdg_node_map_input_to_argument(node, region, i, &argIndex))
-            {
-                mapsToAnyArg = true;
-                reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_get_argument(region, argIndex);
-
-                if (arg != NULL && arg->edgeCount > 0)
-                {
-                    isDead = false;
-                    break;
-                }
-            }
+            continue;
         }
 
-        if (mapsToAnyArg && isDead)
+        reduct_optimize_remove_input_arguments(node, (uint16_t)i);
+
+        reduct_rvsdg_user_t* input = reduct_rvsdg_node_input(node, (uint16_t)i);
+        if (input != NULL)
         {
-            for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
-            {
-                uint16_t argIndex;
-                if (reduct_rvsdg_node_map_input_to_argument(node, region, i, &argIndex))
-                {
-                    reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_get_argument(region, argIndex);
-                    if (arg != NULL)
-                    {
-                        reduct_rvsdg_region_remove_argument(arg);
-                    }
-                }
-            }
-
-            reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(node, i);
-            if (input != NULL)
-            {
-                reduct_rvsdg_node_remove_input(input);
-            }
-
-            changed = true;
+            reduct_rvsdg_node_remove_input(input);
         }
+
+        changed = true;
     }
 
     return changed;
@@ -1243,10 +1143,10 @@ static bool reduct_optimize_dead_port_elimination(reduct_t* reduct, reduct_rvsdg
 
 static bool reduct_optimize_invariant_inputs_mapped(reduct_rvsdg_node_t* node)
 {
-    for (uint8_t i = 0; i < node->inputCount; i++)
+    for (uint16_t i = 0; i < node->inputCount; i++)
     {
-        reduct_rvsdg_origin_t* origin = reduct_rvsdg_node_get_input_origin(node, i);
-        if (origin == NULL || origin->map == NULL)
+        reduct_rvsdg_origin_t* origin = reduct_rvsdg_node_input_origin(node, i);
+        if (origin == NULL || origin->scratch == NULL)
         {
             return false;
         }
@@ -1254,73 +1154,74 @@ static bool reduct_optimize_invariant_inputs_mapped(reduct_rvsdg_node_t* node)
     return true;
 }
 
+typedef struct
+{
+    reduct_rvsdg_region_t* body;
+    reduct_rvsdg_region_t* outer;
+    bool changed;
+} reduct_optimize_icm_push_t;
+
+static void reduct_optimize_icm_push_node(reduct_t* reduct, reduct_rvsdg_node_t* node, reduct_optimize_icm_push_t* push)
+{
+    if (!reduct_optimize_node_is_pure(reduct, node) || !reduct_optimize_invariant_inputs_mapped(node))
+    {
+        node->output->scratch = NULL;
+        return;
+    }
+
+    reduct_optimize_clone_node_structure(reduct, node, push->outer);
+    reduct_optimize_clone_node_connect_edges(reduct, node);
+
+    reduct_rvsdg_origin_t* cloneOutput = node->output->scratch;
+    assert(cloneOutput != NULL);
+
+    reduct_rvsdg_origin_t* capture = reduct_rvsdg_region_lift_origin(reduct, push->body, cloneOutput);
+    capture->scratch = cloneOutput;
+
+    reduct_rvsdg_origin_redirect_users(node->output, capture);
+    reduct_rvsdg_node_delete(reduct, node);
+
+    push->changed = true;
+}
+
 static bool reduct_optimize_invariant_code_motion_push(reduct_t* reduct, reduct_rvsdg_node_t* node)
 {
     assert(reduct != NULL);
     assert(node != NULL);
 
-    if (node->regionCount == 0 || node->parent == NULL)
+    if (node->regionCount == 0 || node->region == NULL)
     {
         return false;
     }
 
-    reduct_rvsdg_region_t* outer = node->parent;
-    bool changed = false;
+    reduct_optimize_icm_push_t push = {.body = NULL, .outer = node->region, .changed = false};
 
     for (reduct_rvsdg_region_t* body = node->firstRegion; body != NULL; body = body->next)
     {
+        push.body = body;
+
         for (reduct_rvsdg_origin_t* arg = body->firstArgument; arg != NULL; arg = arg->next)
         {
             uint16_t inputIndex;
-            if (!reduct_rvsdg_node_argument_to_input(body, arg->index, &inputIndex))
+            if (!reduct_rvsdg_region_argument_to_input(body, arg->index, &inputIndex))
             {
-                arg->map = NULL;
+                arg->scratch = NULL;
                 continue;
             }
 
-            arg->map = reduct_rvsdg_node_get_input_origin(node, inputIndex);
+            arg->scratch = reduct_rvsdg_node_input_origin(node, inputIndex);
         }
 
-        reduct_rvsdg_node_t* curr = body->firstNode;
-        while (curr != NULL)
+        for (reduct_rvsdg_node_t* current = body->firstNode; current != NULL;)
         {
-            reduct_rvsdg_node_t* next = curr->next;
-
-            if (!reduct_optimize_node_is_pure(reduct, curr))
-            {
-                curr->output->map = NULL;
-                curr = next;
-                continue;
-            }
-
-            if (reduct_optimize_invariant_inputs_mapped(curr))
-            {
-                reduct_optimize_clone_node_structure(reduct, curr, outer);
-                reduct_optimize_clone_node_connect_edges(reduct, curr);
-
-                reduct_rvsdg_origin_t* cloneOutput = curr->output->map;
-                assert(cloneOutput != NULL);
-
-                reduct_rvsdg_origin_t* capture = reduct_rvsdg_region_lift_origin(reduct, body, cloneOutput);
-                capture->map = cloneOutput;
-
-                reduct_rvsdg_origin_redirect_users(curr->output, capture);
-                reduct_rvsdg_node_delete(reduct, curr);
-
-                changed = true;
-            }
-            else
-            {
-                curr->output->map = NULL;
-            }
-
-            curr = next;
+            reduct_rvsdg_node_t* next = current->next;
+            reduct_optimize_icm_push_node(reduct, current, &push);
+            current = next;
         }
-
-        reduct_optimize_clear_map(body);
+        reduct_rvsdg_region_clear_scratch(body);
     }
 
-    return changed;
+    return push.changed;
 }
 
 static bool reduct_optimize_invariant_code_motion_pull(reduct_t* reduct, reduct_rvsdg_node_t* node)
@@ -1328,7 +1229,7 @@ static bool reduct_optimize_invariant_code_motion_pull(reduct_t* reduct, reduct_
     assert(reduct != NULL);
     assert(node != NULL);
 
-    if (node->regionCount == 0 || node->parent == NULL)
+    if (node->regionCount == 0 || node->region == NULL)
     {
         return false;
     }
@@ -1339,16 +1240,16 @@ static bool reduct_optimize_invariant_code_motion_pull(reduct_t* reduct, reduct_
     {
         reduct_rvsdg_user_t* nextInput = inputUser->next;
 
-        reduct_rvsdg_origin_t* outerOrigin = (inputUser->edge != NULL) ? inputUser->edge->origin : NULL;
+        reduct_rvsdg_origin_t* outerOrigin = reduct_rvsdg_user_origin(inputUser);
+        reduct_rvsdg_node_t* originNode = reduct_rvsdg_origin_node(outerOrigin);
 
-        if (outerOrigin == NULL || outerOrigin->ownerKind != REDUCT_RVSDG_OWNER_NODE)
+        if (originNode == NULL)
         {
             inputUser = nextInput;
             continue;
         }
 
-        reduct_rvsdg_node_t* originNode = outerOrigin->node;
-        bool isConst = (originNode->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST);
+        bool isConst = reduct_rvsdg_node_is_constant(originNode);
         bool isPureOp = reduct_optimize_node_is_pure(reduct, originNode);
 
         bool canSink = isConst;
@@ -1357,7 +1258,7 @@ static bool reduct_optimize_invariant_code_motion_pull(reduct_t* reduct, reduct_
             canSink = true;
             for (reduct_rvsdg_edge_t* edge = outerOrigin->firstEdge; edge != NULL; edge = edge->next)
             {
-                if (edge->user->ownerKind != REDUCT_RVSDG_OWNER_NODE || edge->user->node != node)
+                if (reduct_rvsdg_user_node(edge->user) != node)
                 {
                     canSink = false;
                     break;
@@ -1375,12 +1276,12 @@ static bool reduct_optimize_invariant_code_motion_pull(reduct_t* reduct, reduct_
         for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
         {
             uint16_t argIndex;
-            if (!reduct_rvsdg_node_map_input_to_argument(node, region, inputUser->index, &argIndex))
+            if (!reduct_rvsdg_node_input_to_argument(node, region, inputUser->index, &argIndex))
             {
                 continue;
             }
 
-            reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_get_argument(region, argIndex);
+            reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_argument(region, argIndex);
             if (arg == NULL || arg->edgeCount == 0)
             {
                 continue;
@@ -1389,82 +1290,55 @@ static bool reduct_optimize_invariant_code_motion_pull(reduct_t* reduct, reduct_
             reduct_optimize_clone_node_structure(reduct, originNode, region);
             reduct_optimize_clone_node_connect_edges(reduct, originNode);
 
-            reduct_rvsdg_origin_t* clonedOutput = originNode->output->map;
+            reduct_rvsdg_origin_t* clonedOutput = originNode->output->scratch;
+            assert(clonedOutput != NULL);
 
             if (!isConst)
             {
-                for (uint8_t i = 0; i < originNode->inputCount; i++)
+                for (uint16_t i = 0; i < originNode->inputCount; i++)
                 {
-                    reduct_rvsdg_user_t* oldIn = reduct_rvsdg_node_get_input(originNode, i);
-                    if (oldIn != NULL && oldIn->edge != NULL)
+                    reduct_rvsdg_origin_t* external = reduct_rvsdg_node_input_origin(originNode, i);
+                    if (external == NULL)
                     {
-                        reduct_rvsdg_origin_t* extOrigin = oldIn->edge->origin;
-                        reduct_rvsdg_origin_t* lifted = reduct_rvsdg_region_lift_origin(reduct, region, extOrigin);
-                        reduct_rvsdg_user_t* newIn = reduct_rvsdg_node_get_input(clonedOutput->node, i);
-
-                        reduct_rvsdg_edge_disconnect(newIn->edge);
-                        reduct_rvsdg_edge_connect(reduct, lifted, newIn);
+                        continue;
                     }
+
+                    reduct_rvsdg_origin_t* lifted = reduct_rvsdg_region_lift_origin(reduct, region, external);
+                    reduct_rvsdg_user_t* newInput = reduct_rvsdg_node_input(reduct_rvsdg_origin_node(clonedOutput), i);
+
+                    reduct_rvsdg_edge_disconnect(newInput->edge);
+                    reduct_rvsdg_edge_connect(reduct, lifted, newInput);
                 }
             }
 
             reduct_rvsdg_origin_redirect_users(arg, clonedOutput);
-            reduct_optimize_clear_map(region);
+            reduct_rvsdg_region_clear_scratch(region);
 
             sunkAnywhere = true;
         }
 
         if (sunkAnywhere)
         {
-            bool allDead = true;
-            for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
+            if (!reduct_optimize_input_is_dead(node, inputUser->index))
             {
-                uint16_t argIndex;
-                if (!reduct_rvsdg_node_map_input_to_argument(node, region, inputUser->index, &argIndex))
-                {
-                    continue;
-                }
-                reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_get_argument(region, argIndex);
-                if (arg != NULL && arg->edgeCount > 0)
-                {
-                    allDead = false;
-                    break;
-                }
-            }
-
-            if (allDead)
-            {
-                if (inputUser->edge != NULL)
-                {
-                    reduct_rvsdg_edge_disconnect(inputUser->edge);
-                }
-
-                for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
-                {
-                    uint16_t argIndex;
-                    if (!reduct_rvsdg_node_map_input_to_argument(node, region, inputUser->index, &argIndex))
-                    {
-                        continue;
-                    }
-                    reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_get_argument(region, argIndex);
-                    if (arg != NULL)
-                    {
-                        reduct_rvsdg_region_remove_argument(arg);
-                    }
-                }
-
-                reduct_rvsdg_node_remove_input(inputUser);
-                if (originNode->output->edgeCount == 0)
-                {
-                    reduct_rvsdg_node_delete(reduct, originNode);
-                }
                 changed = true;
                 inputUser = nextInput;
                 continue;
             }
 
+            reduct_optimize_remove_input_arguments(node, inputUser->index);
+            reduct_rvsdg_node_remove_input(inputUser);
+
+            if (outerOrigin->edgeCount == 0)
+            {
+                reduct_rvsdg_node_delete(reduct, originNode);
+            }
+
             changed = true;
+            inputUser = nextInput;
+            continue;
         }
+
         inputUser = nextInput;
     }
 
@@ -1475,18 +1349,8 @@ static bool reduct_optimize_is_parallelization_candidate(reduct_t* reduct, reduc
 {
     /// @todo Might need some kinda better heuristic or cost model?
 
-    if (origin == NULL)
-    {
-        return false;
-    }
-
-    if (origin->ownerKind != REDUCT_RVSDG_OWNER_NODE)
-    {
-        return false;
-    }
-
-    reduct_rvsdg_node_t* node = origin->node;
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
+    reduct_rvsdg_node_t* node = reduct_rvsdg_origin_node(origin);
+    if (node == NULL || !reduct_rvsdg_node_is_opcode(node))
     {
         return false;
     }
@@ -1496,20 +1360,13 @@ static bool reduct_optimize_is_parallelization_candidate(reduct_t* reduct, reduc
         return false;
     }
 
-    reduct_rvsdg_edge_t* output = node->output->firstEdge;
-    while (output != NULL)
+    for (reduct_rvsdg_edge_t* edge = node->output->firstEdge; edge != NULL; edge = edge->next)
     {
-        if (output->user->ownerKind != REDUCT_RVSDG_OWNER_NODE)
+        reduct_rvsdg_node_t* consumer = reduct_rvsdg_user_node(edge->user);
+        if (consumer == NULL || !reduct_rvsdg_node_is_opcode(consumer))
         {
             return false;
         }
-
-        reduct_rvsdg_node_t* input = output->user->node;
-        if (input->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
-        {
-            return false;
-        }
-        output = output->next;
     }
 
     return true;
@@ -1520,22 +1377,15 @@ static bool reduct_optimize_auto_parallelization(reduct_t* reduct, reduct_rvsdg_
     assert(reduct != NULL);
     assert(node != NULL);
 
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE)
+    if (!reduct_rvsdg_node_is_opcode(node))
     {
         return false;
     }
 
     uint64_t candidates = 0;
-    for (uint8_t i = 0; i < node->inputCount; i++)
+    for (uint16_t i = 0; i < node->inputCount; i++)
     {
-        reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(node, i);
-        if (input == NULL || input->edge == NULL || input->edge->origin == NULL)
-        {
-            continue;
-        }
-
-        reduct_rvsdg_origin_t* origin = input->edge->origin;
-        if (reduct_optimize_is_parallelization_candidate(reduct, origin))
+        if (reduct_optimize_is_parallelization_candidate(reduct, reduct_rvsdg_node_input_origin(node, i)))
         {
             candidates++;
         }
@@ -1546,21 +1396,18 @@ static bool reduct_optimize_auto_parallelization(reduct_t* reduct, reduct_rvsdg_
         return false;
     }
 
-    for (uint8_t i = 0; i < node->inputCount; i++)
+    for (uint16_t i = 0; i < node->inputCount; i++)
     {
-        reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(node, i);
-        if (input == NULL || input->edge == NULL || input->edge->origin == NULL)
+        reduct_rvsdg_origin_t* origin = reduct_rvsdg_node_input_origin(node, i);
+        if (!reduct_optimize_is_parallelization_candidate(reduct, origin))
         {
             continue;
         }
 
-        reduct_rvsdg_origin_t* origin = input->edge->origin;
-        if (reduct_optimize_is_parallelization_candidate(reduct, origin))
-        {
-            reduct_opcode_t mode = origin->node->opcode & REDUCT_OPCODE_MODE_CONST;
-            origin->node->opcode = REDUCT_OPCODE_FORK | mode;
-            candidates--;
-        }
+        reduct_rvsdg_node_t* call = reduct_rvsdg_origin_node(origin);
+        reduct_opcode_t mode = call->opcode & REDUCT_OPCODE_MODE_CONST;
+        call->opcode = REDUCT_OPCODE_FORK | mode;
+        candidates--;
     }
 
     return true;
@@ -1568,39 +1415,64 @@ static bool reduct_optimize_auto_parallelization(reduct_t* reduct, reduct_rvsdg_
 
 static bool reduct_optimize_commutative_swap(reduct_t* reduct, reduct_rvsdg_node_t* node)
 {
-    if (node->type != REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE || !REDUCT_OPCODE_IS_COMMUTATIVE(node->opcode) ||
+    if (!reduct_rvsdg_node_is_opcode(node) || !REDUCT_OPCODE_IS_COMMUTATIVE(node->opcode) ||
         !REDUCT_OPCODE_IS_BINARY(node->opcode))
     {
         return false;
     }
 
-    reduct_rvsdg_origin_t* left = reduct_rvsdg_node_get_input_origin(node, 0);
-    reduct_rvsdg_origin_t* right = reduct_rvsdg_node_get_input_origin(node, 1);
+    reduct_rvsdg_origin_t* left = reduct_rvsdg_node_input_origin(node, 0);
+    reduct_rvsdg_origin_t* right = reduct_rvsdg_node_input_origin(node, 1);
 
     if (left == NULL || right == NULL)
     {
         return false;
     }
 
-    bool leftIsConst =
-        (left->ownerKind == REDUCT_RVSDG_OWNER_NODE && left->node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST);
-    bool rightIsConst =
-        (right->ownerKind == REDUCT_RVSDG_OWNER_NODE && right->node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST);
-
-    if (leftIsConst && !rightIsConst)
+    if (!reduct_rvsdg_origin_constant(left, NULL) || reduct_rvsdg_origin_constant(right, NULL))
     {
-        reduct_rvsdg_user_t* leftUser = reduct_rvsdg_node_get_input(node, 0);
-        reduct_rvsdg_user_t* rightUser = reduct_rvsdg_node_get_input(node, 1);
+        return false;
+    }
 
-        reduct_rvsdg_edge_disconnect(leftUser->edge);
-        reduct_rvsdg_edge_disconnect(rightUser->edge);
+    reduct_rvsdg_user_t* leftUser = reduct_rvsdg_node_input(node, 0);
+    reduct_rvsdg_user_t* rightUser = reduct_rvsdg_node_input(node, 1);
 
-        reduct_rvsdg_edge_connect(reduct, right, leftUser);
-        reduct_rvsdg_edge_connect(reduct, left, rightUser);
+    reduct_rvsdg_edge_disconnect(leftUser->edge);
+    reduct_rvsdg_edge_disconnect(rightUser->edge);
+
+    reduct_rvsdg_edge_connect(reduct, right, leftUser);
+    reduct_rvsdg_edge_connect(reduct, left, rightUser);
+    return true;
+}
+
+static bool reduct_optimize_region(reduct_t* reduct, reduct_rvsdg_region_t* region,
+    bool (*func)(reduct_t*, reduct_rvsdg_node_t*));
+
+static bool reduct_optimize_region_node(reduct_t* reduct, reduct_rvsdg_node_t* node,
+    bool (*func)(reduct_t*, reduct_rvsdg_node_t*))
+{
+    bool changed = false;
+
+    for (reduct_rvsdg_region_t* sub = node->firstRegion; sub != NULL; sub = sub->next)
+    {
+        if (reduct_optimize_region(reduct, sub, func))
+        {
+            changed = true;
+        }
+    }
+
+    if (node->output->edgeCount == 0)
+    {
+        reduct_rvsdg_node_delete(reduct, node);
         return true;
     }
 
-    return false;
+    if (func(reduct, node))
+    {
+        changed = true;
+    }
+
+    return changed;
 }
 
 static bool reduct_optimize_region(reduct_t* reduct, reduct_rvsdg_region_t* region,
@@ -1618,28 +1490,10 @@ static bool reduct_optimize_region(reduct_t* reduct, reduct_rvsdg_region_t* regi
     {
         changed = false;
 
-        reduct_rvsdg_node_t* node = region->firstNode;
-        while (node != NULL)
+        for (reduct_rvsdg_node_t* node = region->firstNode; node != NULL;)
         {
             reduct_rvsdg_node_t* next = node->next;
-            reduct_rvsdg_region_t* sub = node->firstRegion;
-            while (sub != NULL)
-            {
-                reduct_rvsdg_region_t* next = sub->next;
-                if (reduct_optimize_region(reduct, sub, func))
-                {
-                    changed = true;
-                }
-                sub = next;
-            }
-            if (node->output->edgeCount == 0)
-            {
-                reduct_rvsdg_node_delete(reduct, node);
-                changed = true;
-                node = next;
-                continue;
-            }
-            if (func(reduct, node))
+            if (reduct_optimize_region_node(reduct, node, func))
             {
                 changed = true;
             }

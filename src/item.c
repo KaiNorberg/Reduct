@@ -315,7 +315,7 @@ static inline void reduct_item_mark_list(reduct_list_t* list)
     }
     if (atomic_load(&list->flags) & REDUCT_LIST_FLAG_LARGE && list->arena != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(list->arena, reduct_item_t, arena));
+        reduct_item_mark(REDUCT_ARENA_TO_ITEM(list->arena));
     }
 }
 
@@ -323,7 +323,7 @@ static inline void reduct_item_mark_atom(reduct_atom_t* atom)
 {
     if (atom->flags & REDUCT_ATOM_FLAG_LARGE && atom->arena != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(atom->arena, reduct_item_t, arena));
+        reduct_item_mark(REDUCT_ARENA_TO_ITEM(atom->arena));
     }
 }
 
@@ -342,7 +342,7 @@ static inline void reduct_item_mark_function(reduct_function_t* function)
 
 static inline void reduct_item_mark_closure(reduct_closure_t* closure)
 {
-    reduct_item_mark(REDUCT_CONTAINER_OF(closure->function, reduct_item_t, function));
+    reduct_item_mark(REDUCT_FUNCTION_TO_ITEM(closure->function));
     for (uint16_t i = 0; i < closure->constantCount; i++)
     {
         if (!REDUCT_HANDLE_IS_ITEM(closure->constants[i]))
@@ -356,31 +356,24 @@ static inline void reduct_item_mark_closure(reduct_closure_t* closure)
 
 static inline void reduct_item_mark_rvsdg_node(reduct_rvsdg_node_t* node)
 {
-    if (node->parent != NULL)
+    if (node->region != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(node->parent, reduct_item_t, rvsdgRegion));
+        reduct_item_mark(REDUCT_RVSDG_REGION_TO_ITEM(node->region));
     }
 
-    reduct_rvsdg_user_t* user = node->firstInput;
-    while (user != NULL)
+    for (reduct_rvsdg_user_t* input = node->firstInput; input != NULL; input = input->next)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(user, reduct_item_t, rvsdgUser));
-        user = user->next;
+        reduct_item_mark(REDUCT_RVSDG_USER_TO_ITEM(input));
     }
 
-    if (node->output != NULL)
+    reduct_item_mark(REDUCT_RVSDG_ORIGIN_TO_ITEM(node->output));
+
+    for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(node->output, reduct_item_t, rvsdgOrigin));
+        reduct_item_mark(REDUCT_RVSDG_REGION_TO_ITEM(region));
     }
 
-    reduct_rvsdg_region_t* region = node->firstRegion;
-    while (region != NULL)
-    {
-        reduct_item_mark(REDUCT_CONTAINER_OF(region, reduct_item_t, rvsdgRegion));
-        region = region->next;
-    }
-
-    if (node->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_CONST && REDUCT_HANDLE_IS_ITEM(node->constant))
+    if (reduct_rvsdg_node_is_constant(node) && REDUCT_HANDLE_IS_ITEM(node->constant))
     {
         reduct_item_mark(REDUCT_HANDLE_TO_ITEM(node->constant));
     }
@@ -390,75 +383,68 @@ static inline void reduct_item_mark_rvsdg_edge(reduct_rvsdg_edge_t* edge)
 {
     if (edge->origin != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(edge->origin, reduct_item_t, rvsdgOrigin));
+        reduct_item_mark(REDUCT_RVSDG_ORIGIN_TO_ITEM(edge->origin));
     }
 
     if (edge->user != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(edge->user, reduct_item_t, rvsdgUser));
+        reduct_item_mark(REDUCT_RVSDG_USER_TO_ITEM(edge->user));
     }
 }
 
 static inline void reduct_item_mark_rvsdg_region(reduct_rvsdg_region_t* region)
 {
-    if (region->parent != NULL)
+    if (region->node != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(region->parent, reduct_item_t, rvsdgNode));
+        reduct_item_mark(REDUCT_RVSDG_NODE_TO_ITEM(region->node));
     }
 
-    reduct_rvsdg_origin_t* arg = region->firstArgument;
-    while (arg != NULL)
+    for (reduct_rvsdg_origin_t* arg = region->firstArgument; arg != NULL; arg = arg->next)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(arg, reduct_item_t, rvsdgOrigin));
-        arg = arg->next;
+        reduct_item_mark(REDUCT_RVSDG_ORIGIN_TO_ITEM(arg));
     }
 
-    if (region->result != NULL)
-    {
-        reduct_item_mark(REDUCT_CONTAINER_OF(region->result, reduct_item_t, rvsdgUser));
-    }
+    reduct_item_mark(REDUCT_RVSDG_USER_TO_ITEM(region->result));
 
-    reduct_rvsdg_node_t* node = region->firstNode;
-    while (node != NULL)
+    for (reduct_rvsdg_node_t* node = region->firstNode; node != NULL; node = node->next)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode));
-        node = node->next;
+        reduct_item_mark(REDUCT_RVSDG_NODE_TO_ITEM(node));
     }
 }
 
 static inline void reduct_item_mark_rvsdg_user(reduct_rvsdg_user_t* user)
 {
-    if (user->ownerKind == REDUCT_RVSDG_OWNER_NODE && user->node != NULL)
+    reduct_rvsdg_node_t* node = reduct_rvsdg_user_node(user);
+    if (node != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(user->node, reduct_item_t, rvsdgNode));
+        reduct_item_mark(REDUCT_RVSDG_NODE_TO_ITEM(node));
     }
-    else if (user->ownerKind == REDUCT_RVSDG_OWNER_REGION && user->region != NULL)
+    else
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(user->region, reduct_item_t, rvsdgRegion));
+        reduct_item_mark(REDUCT_RVSDG_REGION_TO_ITEM(reduct_rvsdg_user_region(user)));
     }
 
     if (user->edge != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(user->edge, reduct_item_t, rvsdgEdge));
+        reduct_item_mark(REDUCT_RVSDG_EDGE_TO_ITEM(user->edge));
     }
 }
 
 static inline void reduct_item_mark_rvsdg_origin(reduct_rvsdg_origin_t* origin)
 {
-    if (origin->ownerKind == REDUCT_RVSDG_OWNER_NODE && origin->node != NULL)
+    reduct_rvsdg_node_t* node = reduct_rvsdg_origin_node(origin);
+    if (node != NULL)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(origin->node, reduct_item_t, rvsdgNode));
+        reduct_item_mark(REDUCT_RVSDG_NODE_TO_ITEM(node));
     }
-    else if (origin->ownerKind == REDUCT_RVSDG_OWNER_REGION && origin->region != NULL)
+    else
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(origin->region, reduct_item_t, rvsdgRegion));
+        reduct_item_mark(REDUCT_RVSDG_REGION_TO_ITEM(reduct_rvsdg_origin_region(origin)));
     }
 
-    reduct_rvsdg_edge_t* edge = origin->firstEdge;
-    while (edge != NULL)
+    for (reduct_rvsdg_edge_t* edge = origin->firstEdge; edge != NULL; edge = edge->next)
     {
-        reduct_item_mark(REDUCT_CONTAINER_OF(edge, reduct_item_t, rvsdgEdge));
-        edge = edge->next;
+        reduct_item_mark(REDUCT_RVSDG_EDGE_TO_ITEM(edge));
     }
 }
 

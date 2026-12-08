@@ -107,6 +107,14 @@ typedef struct reduct_atom
     };
 } reduct_atom_t;
 
+/**
+ * @brief Get the item that contains an atom.
+ *
+ * @param _atom Pointer to the atom.
+ * @return Pointer to the containing item.
+ */
+#define REDUCT_ATOM_TO_ITEM(_atom) REDUCT_CONTAINER_OF(_atom, reduct_item_t, atom)
+
 #define REDUCT_FNV_PRIME 16777619U    ///< FNV-1a 32-bit prime.
 #define REDUCT_FNV_OFFSET 2166136261U ///< FNV-1a 32-bit offset basis.
 

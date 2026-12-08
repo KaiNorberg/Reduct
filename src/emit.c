@@ -78,13 +78,12 @@ static void reduct_emitter_init(reduct_emitter_t* emitter, reduct_t* reduct, red
 
     emitter->reduct = reduct;
     emitter->function = function;
-    if (node->parent != NULL && node->parent->parent != NULL &&
-        node->parent->parent->type == REDUCT_RVSDG_NODE_TYPE_PHI)
+    if (reduct_rvsdg_node_is_inside_phi(node))
     {
-        emitter->phiNode = node->parent->parent;
+        emitter->phiNode = node->region->node;
     }
 
-    emitter->lastItem = REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode);
+    emitter->lastItem = REDUCT_RVSDG_NODE_TO_ITEM(node);
 }
 
 static void reduct_emitter_deinit(reduct_emitter_t* emitter)
@@ -385,8 +384,8 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_abc(reduct_emitter_t* emi
     assert(node->firstInput->edge != NULL);
     assert(node->firstInput->next->edge != NULL);
 
-    reduct_rvsdg_origin_t* inputB = node->firstInput->edge->origin;
-    reduct_rvsdg_origin_t* inputC = node->firstInput->next->edge->origin;
+    reduct_rvsdg_origin_t* inputB = reduct_rvsdg_user_origin(node->firstInput);
+    reduct_rvsdg_origin_t* inputC = reduct_rvsdg_user_origin(node->firstInput->next);
 
     reduct_emitter_expr_t exprB = reduct_emit_origin(emitter, inputB, REDUCT_REGISTER_INVALID);
     reduct_emitter_expr_t exprC = reduct_emit_origin(emitter, inputC, REDUCT_REGISTER_INVALID);
@@ -414,7 +413,7 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_ac(reduct_emitter_t* emit
     assert(node->firstInput->edge != NULL);
     assert(node->firstInput->next == NULL);
 
-    reduct_rvsdg_origin_t* inputC = node->firstInput->edge->origin;
+    reduct_rvsdg_origin_t* inputC = reduct_rvsdg_user_origin(node->firstInput);
     reduct_emitter_expr_t exprC = reduct_emit_origin(emitter, inputC, REDUCT_REGISTER_INVALID);
 
     reduct_emitter_cache_release(emitter, inputC);
@@ -429,7 +428,7 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_ac(reduct_emitter_t* emit
     return REDUCT_EMITTER_EXPR_REG(target);
 }
 
-static bool reduct_emitter_origin_is_phi_recur(reduct_emitter_t* emitter, const reduct_rvsdg_origin_t* origin)
+static bool reduct_emitter_origin_is_phi_recur(reduct_emitter_t* emitter, reduct_rvsdg_origin_t* origin)
 {
     if (emitter->phiNode == NULL)
     {
@@ -438,35 +437,29 @@ static bool reduct_emitter_origin_is_phi_recur(reduct_emitter_t* emitter, const 
 
     while (origin != NULL)
     {
-        if (origin->ownerKind == REDUCT_RVSDG_OWNER_NODE && origin->node == emitter->phiNode)
+        if (reduct_rvsdg_origin_node(origin) == emitter->phiNode)
         {
             return true;
         }
 
-        if (reduct_rvsdg_node_is_recur_origin(emitter->phiNode, (reduct_rvsdg_origin_t*)origin))
+        if (reduct_rvsdg_node_is_recur_origin(emitter->phiNode, origin))
         {
             return true;
         }
 
-        if (origin->ownerKind == REDUCT_RVSDG_OWNER_REGION)
+        if (!reduct_rvsdg_origin_is_argument(origin))
         {
-            reduct_rvsdg_region_t* region = origin->region;
-            reduct_rvsdg_node_t* parent = (region != NULL) ? region->parent : NULL;
-
-            uint16_t moduleIdx;
-            if (parent != NULL && reduct_rvsdg_node_argument_to_input(region, origin->index, &moduleIdx))
-            {
-                reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(parent, moduleIdx);
-                if (input == NULL || input->edge == NULL)
-                {
-                    return false;
-                }
-                origin = input->edge->origin;
-                continue;
-            }
+            break;
         }
 
-        break;
+        reduct_rvsdg_region_t* region = reduct_rvsdg_origin_region(origin);
+        uint16_t inputIndex;
+        if (!reduct_rvsdg_region_argument_to_input(region, origin->index, &inputIndex))
+        {
+            break;
+        }
+
+        origin = reduct_rvsdg_node_input_origin(region->node, inputIndex);
     }
 
     return false;
@@ -483,9 +476,8 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_abc_range(reduct_emitter_
     reduct_opcode_t op = node->opcode;
     if (REDUCT_OPCODE_IS_CALL(op) && !REDUCT_OPCODE_IS_RECUR(op) && !REDUCT_OPCODE_IS_FORK(op))
     {
-        reduct_rvsdg_user_t* callableInput = reduct_rvsdg_node_get_input(node, 0);
-        if (callableInput != NULL && callableInput->edge != NULL &&
-            reduct_emitter_origin_is_phi_recur(emitter, callableInput->edge->origin))
+        reduct_rvsdg_origin_t* callable = reduct_rvsdg_node_input_origin(node, 0);
+        if (callable != NULL && reduct_emitter_origin_is_phi_recur(emitter, callable))
         {
             isRecur = true;
             op = REDUCT_OPCODE_TO_RECUR(op);
@@ -502,26 +494,22 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_abc_range(reduct_emitter_
     uint32_t arity = node->inputCount - 1;
     reduct_emitter_expr_t args[UINT8_MAX];
 
+    reduct_rvsdg_origin_t* callable = reduct_rvsdg_user_origin(node->firstInput);
+
     reduct_emitter_expr_t exprC = REDUCT_EMITTER_EXPR_NONE;
-    reduct_rvsdg_origin_t* inputC = node->firstInput->edge->origin;
     if (!isRecur)
     {
-        reduct_rvsdg_origin_t* inputC = node->firstInput->edge->origin;
-        exprC = reduct_emit_origin(emitter, inputC, REDUCT_REGISTER_INVALID);
+        exprC = reduct_emit_origin(emitter, callable, REDUCT_REGISTER_INVALID);
     }
 
-    reduct_rvsdg_user_t* input = node->firstInput;
-    while (input != NULL)
+    for (reduct_rvsdg_user_t* input = node->firstInput; input != NULL; input = input->next)
     {
         if (input->index == 0)
         {
-            input = input->next;
             continue;
         }
 
-        assert(input->edge != NULL);
-        args[input->index - 1] = reduct_emit_origin(emitter, input->edge->origin, REDUCT_REGISTER_INVALID);
-        input = input->next;
+        args[input->index - 1] = reduct_emit_origin(emitter, reduct_rvsdg_user_origin(input), REDUCT_REGISTER_INVALID);
     }
 
     reduct_reg_t base = reduct_emitter_reg_alloc_range(emitter, arity);
@@ -530,18 +518,14 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_abc_range(reduct_emitter_
         reduct_emitter_expr_flush(emitter, &args[i], (reduct_reg_t)(base + i));
     }
 
-    input = node->firstInput;
-    while (input != NULL)
+    for (reduct_rvsdg_user_t* input = node->firstInput; input != NULL; input = input->next)
     {
         if (input->index == 0)
         {
-            input = input->next;
             continue;
         }
 
-        assert(input->edge != NULL);
-        reduct_emitter_cache_release(emitter, input->edge->origin);
-        input = input->next;
+        reduct_emitter_cache_release(emitter, reduct_rvsdg_user_origin(input));
     }
 
     if (isRecur)
@@ -551,7 +535,7 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_abc_range(reduct_emitter_
     else
     {
         reduct_emit_inst_abc(emitter, op, base, arity, &exprC);
-        reduct_emitter_cache_release(emitter, inputC);
+        reduct_emitter_cache_release(emitter, callable);
     }
 
     for (uint32_t i = 1; i < arity; i++)
@@ -583,7 +567,7 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_ab_range(reduct_emitter_t
     while (input != NULL)
     {
         assert(input->edge != NULL);
-        args[input->index] = reduct_emit_origin(emitter, input->edge->origin, REDUCT_REGISTER_INVALID);
+        args[input->index] = reduct_emit_origin(emitter, reduct_rvsdg_user_origin(input), REDUCT_REGISTER_INVALID);
         input = input->next;
     }
 
@@ -597,7 +581,7 @@ static reduct_emitter_expr_t reduct_emit_simple_opcode_ab_range(reduct_emitter_t
     while (input != NULL)
     {
         assert(input->edge != NULL);
-        reduct_emitter_cache_release(emitter, input->edge->origin);
+        reduct_emitter_cache_release(emitter, reduct_rvsdg_user_origin(input));
         input = input->next;
     }
 
@@ -655,7 +639,7 @@ static reduct_emitter_expr_t reduct_emit_simple_constant(reduct_emitter_t* emitt
 static reduct_emitter_expr_t reduct_emit_lambda(reduct_emitter_t* emitter, reduct_rvsdg_node_t* node)
 {
     assert(emitter != NULL && node != NULL);
-    assert(node->type == REDUCT_RVSDG_NODE_TYPE_LAMBDA);
+    assert(reduct_rvsdg_node_is_lambda(node));
 
     reduct_reg_t target = reduct_emitter_reg_alloc(emitter);
     reduct_emitter_expr_t result = REDUCT_EMITTER_EXPR_REG(target);
@@ -667,20 +651,17 @@ static reduct_emitter_expr_t reduct_emit_lambda(reduct_emitter_t* emitter, reduc
 
     reduct_emit_inst(emitter, REDUCT_INST_MAKE_ABC(REDUCT_OPCODE_CLOSURE_CONST, target, 0, constant));
 
-    reduct_rvsdg_user_t* input = node->firstInput;
-    while (input != NULL)
+    for (reduct_rvsdg_user_t* input = node->firstInput; input != NULL; input = input->next)
     {
-        if (input->edge == NULL)
+        reduct_rvsdg_origin_t* origin = reduct_rvsdg_user_origin(input);
+        if (origin == NULL)
         {
-            input = input->next;
             continue;
         }
 
-        reduct_rvsdg_origin_t* origin = input->edge->origin;
         reduct_emitter_expr_t valExpr = reduct_emit_origin(emitter, origin, REDUCT_REGISTER_INVALID);
         reduct_emit_inst_abc(emitter, REDUCT_OPCODE_CAPTURE, target, input->index, &valExpr);
         reduct_emitter_cache_release(emitter, origin);
-        input = input->next;
     }
 
     return result;
@@ -689,8 +670,8 @@ static reduct_emitter_expr_t reduct_emit_lambda(reduct_emitter_t* emitter, reduc
 static reduct_emitter_expr_t reduct_emit_phi(reduct_emitter_t* emitter, reduct_rvsdg_node_t* node)
 {
     assert(emitter != NULL && node != NULL);
-    assert(node->type == REDUCT_RVSDG_NODE_TYPE_PHI);
-    return reduct_emit_origin(emitter, node->firstRegion->result->edge->origin, REDUCT_REGISTER_INVALID);
+    assert(reduct_rvsdg_node_is_phi(node));
+    return reduct_emit_origin(emitter, reduct_rvsdg_user_origin(node->firstRegion->result), REDUCT_REGISTER_INVALID);
 }
 
 static void reduct_emitter_patch_jmp_here(reduct_emitter_t* emitter, uint32_t jmpIdx)
@@ -707,12 +688,14 @@ static reduct_emitter_expr_t reduct_emit_gamma(reduct_emitter_t* emitter, reduct
     reduct_reg_t target)
 {
     assert(emitter != NULL && node != NULL);
-    assert(node->type == REDUCT_RVSDG_NODE_TYPE_GAMMA);
+    assert(reduct_rvsdg_node_is_gamma(node));
     assert(node->regionCount == 2);
 
-    reduct_rvsdg_user_t* predInput = reduct_rvsdg_node_get_input(node, 0);
-    assert(predInput != NULL && predInput->edge != NULL);
-    reduct_rvsdg_origin_t* predOrigin = predInput->edge->origin;
+    reduct_rvsdg_user_t* predicateInput = reduct_rvsdg_node_input(node, 0);
+    assert(predicateInput != NULL);
+
+    reduct_rvsdg_origin_t* predOrigin = reduct_rvsdg_user_origin(predicateInput);
+    assert(predOrigin != NULL);
 
     if (target == REDUCT_REGISTER_INVALID)
     {
@@ -722,9 +705,10 @@ static reduct_emitter_expr_t reduct_emit_gamma(reduct_emitter_t* emitter, reduct
     REDUCT_SCRATCH_GET(emitter->reduct, prematOrigins, reduct_rvsdg_origin_t*, node->inputCount);
     uint32_t prematCount = 0;
 
-    for (reduct_rvsdg_user_t* input = predInput->next; input != NULL; input = input->next)
+    for (reduct_rvsdg_user_t* input = predicateInput->next; input != NULL; input = input->next)
     {
-        if (input->edge == NULL || input->edge->origin == NULL)
+        reduct_rvsdg_origin_t* origin = reduct_rvsdg_user_origin(input);
+        if (origin == NULL)
         {
             continue;
         }
@@ -733,13 +717,13 @@ static reduct_emitter_expr_t reduct_emit_gamma(reduct_emitter_t* emitter, reduct
         for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
         {
             uint16_t argIndex = 0;
-            if (!reduct_rvsdg_node_map_input_to_argument(node, region, input->index, &argIndex))
+            if (!reduct_rvsdg_node_input_to_argument(node, region, input->index, &argIndex))
             {
                 shared = false;
                 break;
             }
 
-            reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_get_argument(region, argIndex);
+            reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_argument(region, argIndex);
             if (arg == NULL || arg->edgeCount == 0)
             {
                 shared = false;
@@ -752,14 +736,14 @@ static reduct_emitter_expr_t reduct_emit_gamma(reduct_emitter_t* emitter, reduct
             continue;
         }
 
-        reduct_emitter_expr_t expr = reduct_emit_origin(emitter, input->edge->origin, REDUCT_REGISTER_INVALID);
+        reduct_emitter_expr_t expr = reduct_emit_origin(emitter, origin, REDUCT_REGISTER_INVALID);
         if (expr.type == REDUCT_EMITTER_EXPR_TYPE_CONST || expr.type == REDUCT_EMITTER_EXPR_TYPE_NONE)
         {
             continue;
         }
 
         reduct_emitter_expr_flush(emitter, &expr, REDUCT_REGISTER_INVALID);
-        prematOrigins[prematCount++] = input->edge->origin;
+        prematOrigins[prematCount++] = origin;
     }
 
     uint32_t skipIdx = 0;
@@ -767,13 +751,13 @@ static reduct_emitter_expr_t reduct_emit_gamma(reduct_emitter_t* emitter, reduct
     bool fusedSkip = false;
     bool skipInverted = false;
 
-    reduct_rvsdg_node_t* predNode = (predOrigin->ownerKind == REDUCT_RVSDG_OWNER_NODE) ? predOrigin->node : NULL;
+    reduct_rvsdg_node_t* predNode = reduct_rvsdg_origin_node(predOrigin);
 
-    if (predNode != NULL && predNode->type == REDUCT_RVSDG_NODE_TYPE_SIMPLE_OPCODE &&
-        REDUCT_OPCODE_IS_COMPARE(predNode->opcode) && predOrigin->edgeCount == 1)
+    if (predNode != NULL && reduct_rvsdg_node_is_opcode(predNode) && REDUCT_OPCODE_IS_COMPARE(predNode->opcode) &&
+        predOrigin->edgeCount == 1)
     {
-        reduct_rvsdg_origin_t* inputB = predNode->firstInput->edge->origin;
-        reduct_rvsdg_origin_t* inputC = predNode->firstInput->next->edge->origin;
+        reduct_rvsdg_origin_t* inputB = reduct_rvsdg_node_input_origin(predNode, 0);
+        reduct_rvsdg_origin_t* inputC = reduct_rvsdg_node_input_origin(predNode, 1);
 
         reduct_emitter_expr_t exprB = reduct_emit_origin(emitter, inputB, REDUCT_REGISTER_INVALID);
         reduct_emitter_expr_t exprC = reduct_emit_origin(emitter, inputC, REDUCT_REGISTER_INVALID);
@@ -800,8 +784,8 @@ static reduct_emitter_expr_t reduct_emit_gamma(reduct_emitter_t* emitter, reduct
         reduct_emit_inst(emitter, REDUCT_INST_MAKE_SAXC(REDUCT_OPCODE_JMPF, 0, predReg));
     }
 
-    reduct_rvsdg_region_t* trueRegion = node->firstRegion->next;
-    reduct_emitter_expr_t trueExpr = reduct_emit_origin(emitter, trueRegion->result->edge->origin, target);
+    reduct_rvsdg_region_t* trueRegion = reduct_rvsdg_node_gamma_region(node, true);
+    reduct_emitter_expr_t trueExpr = reduct_emit_origin(emitter, reduct_rvsdg_user_origin(trueRegion->result), target);
     reduct_emitter_expr_flush(emitter, &trueExpr, target);
 
     uint32_t trueInstCount = emitter->function->instCount - (jmpfIdx + 1);
@@ -841,8 +825,9 @@ static reduct_emitter_expr_t reduct_emit_gamma(reduct_emitter_t* emitter, reduct
         reduct_emitter_patch_jmp_here(emitter, jmpfIdx);
     }
 
-    reduct_rvsdg_region_t* falseRegion = node->firstRegion;
-    reduct_emitter_expr_t falseExpr = reduct_emit_origin(emitter, falseRegion->result->edge->origin, target);
+    reduct_rvsdg_region_t* falseRegion = reduct_rvsdg_node_gamma_region(node, false);
+    reduct_emitter_expr_t falseExpr =
+        reduct_emit_origin(emitter, reduct_rvsdg_user_origin(falseRegion->result), target);
     reduct_emitter_expr_flush(emitter, &falseExpr, target);
 
     if (!trueIsTerminated)
@@ -870,7 +855,7 @@ static reduct_emitter_expr_t reduct_emit_node(reduct_emitter_t* emitter, reduct_
     assert(node != NULL);
 
     reduct_item_t* previousItem = emitter->lastItem;
-    reduct_item_t* nodeItem = REDUCT_CONTAINER_OF(node, reduct_item_t, rvsdgNode);
+    reduct_item_t* nodeItem = REDUCT_RVSDG_NODE_TO_ITEM(node);
     if (!reduct_site_is_none(nodeItem->site))
     {
         emitter->lastItem = nodeItem;
@@ -915,45 +900,42 @@ static reduct_emitter_expr_t reduct_emit_node(reduct_emitter_t* emitter, reduct_
 static reduct_emitter_expr_t reduct_emit_region_phi(reduct_emitter_t* emitter, reduct_rvsdg_origin_t* origin,
     reduct_rvsdg_region_t* region, reduct_reg_t target)
 {
-    reduct_rvsdg_node_t* phiNode = region->parent;
-    if (origin->index == 0)
+    if (reduct_rvsdg_region_is_recur_argument(region, origin->index))
     {
         reduct_rvsdg_node_t* lambdaNode = region->firstNode;
         assert(lambdaNode != NULL);
-        assert(lambdaNode->type == REDUCT_RVSDG_NODE_TYPE_LAMBDA);
-        assert(lambdaNode->output != NULL);
+        assert(reduct_rvsdg_node_is_lambda(lambdaNode));
         return reduct_emit_origin(emitter, lambdaNode->output, target);
     }
 
-    uint16_t inputIdx = (uint16_t)(origin->index - 1);
-    reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(phiNode, inputIdx);
-    assert(input != NULL);
-    assert(input->edge != NULL);
-    return reduct_emit_origin(emitter, input->edge->origin, target);
+    uint16_t inputIndex;
+    bool mapped = reduct_rvsdg_region_argument_to_input(region, origin->index, &inputIndex);
+    assert(mapped);
+
+    reduct_rvsdg_origin_t* inputOrigin = reduct_rvsdg_node_input_origin(region->node, inputIndex);
+    assert(inputOrigin != NULL);
+    return reduct_emit_origin(emitter, inputOrigin, target);
 }
 
 static reduct_emitter_expr_t reduct_emit_region_gamma(reduct_emitter_t* emitter, reduct_rvsdg_origin_t* origin,
     reduct_rvsdg_region_t* region, reduct_reg_t target)
 {
-    reduct_rvsdg_node_t* gammaNode = region->parent;
-    const reduct_rvsdg_node_info_t* info = reduct_rvsdg_node_get_info(gammaNode->type);
-    uint16_t inputIdx = (uint16_t)(info->dataInputOffset + origin->index);
+    uint16_t inputIndex;
+    bool mapped = reduct_rvsdg_region_argument_to_input(region, origin->index, &inputIndex);
+    assert(mapped);
 
-    reduct_rvsdg_user_t* input = reduct_rvsdg_node_get_input(gammaNode, inputIdx);
-    assert(input != NULL);
-    assert(input->edge != NULL);
-    return reduct_emit_origin(emitter, input->edge->origin, target);
+    reduct_rvsdg_origin_t* inputOrigin = reduct_rvsdg_node_input_origin(region->node, inputIndex);
+    assert(inputOrigin != NULL);
+    return reduct_emit_origin(emitter, inputOrigin, target);
 }
 
 static reduct_emitter_expr_t reduct_emit_region(reduct_emitter_t* emitter, reduct_rvsdg_origin_t* origin,
     reduct_reg_t target)
 {
-    reduct_rvsdg_region_t* region = origin->region;
+    reduct_rvsdg_region_t* region = reduct_rvsdg_origin_region(origin);
+    assert(region->node != NULL);
 
-    assert(region->parent != NULL);
-    switch (region->parent->type)
-    {
-    case REDUCT_RVSDG_NODE_TYPE_PHI:
+    if (reduct_rvsdg_node_is_phi(region->node))
     {
         reduct_emitter_expr_t expr = reduct_emit_region_phi(emitter, origin, region, target);
         if (expr.type != REDUCT_EMITTER_EXPR_TYPE_NONE)
@@ -961,8 +943,7 @@ static reduct_emitter_expr_t reduct_emit_region(reduct_emitter_t* emitter, reduc
             return expr;
         }
     }
-    break;
-    case REDUCT_RVSDG_NODE_TYPE_GAMMA:
+    else if (reduct_rvsdg_node_is_gamma(region->node))
     {
         reduct_emitter_expr_t expr = reduct_emit_region_gamma(emitter, origin, region, target);
         if (expr.type != REDUCT_EMITTER_EXPR_TYPE_NONE)
@@ -970,12 +951,16 @@ static reduct_emitter_expr_t reduct_emit_region(reduct_emitter_t* emitter, reduc
             return expr;
         }
     }
-    break;
-    default:
-        break;
+
+    uint16_t captureIndex;
+    if (reduct_rvsdg_region_capture_index(region, origin->index, &captureIndex))
+    {
+        return REDUCT_EMITTER_EXPR_CONST((reduct_const_t)captureIndex);
     }
 
-    return REDUCT_EMITTER_EXPR_CONST((reduct_const_t)(origin->index - emitter->function->arity));
+    REDUCT_ERROR_THROW(emitter->reduct, "region argument %u of a %s region is not a capture or parameter",
+        (unsigned)origin->index, reduct_rvsdg_node_get_info(region->node->type)->name);
+    return REDUCT_EMITTER_EXPR_NONE;
 }
 
 static reduct_emitter_expr_t reduct_emit_origin(reduct_emitter_t* emitter, reduct_rvsdg_origin_t* origin,
@@ -985,7 +970,7 @@ static reduct_emitter_expr_t reduct_emit_origin(reduct_emitter_t* emitter, reduc
     assert(origin != NULL);
 
     reduct_item_t* previousItem = emitter->lastItem;
-    reduct_item_t* item = REDUCT_CONTAINER_OF(origin, reduct_item_t, rvsdgOrigin);
+    reduct_item_t* item = REDUCT_RVSDG_ORIGIN_TO_ITEM(origin);
     if (!reduct_site_is_none(item->site))
     {
         emitter->lastItem = item;
@@ -999,17 +984,13 @@ static reduct_emitter_expr_t reduct_emit_origin(reduct_emitter_t* emitter, reduc
     }
 
     reduct_emitter_expr_t result;
-    if (origin->ownerKind == REDUCT_RVSDG_OWNER_REGION)
+    if (reduct_rvsdg_origin_is_argument(origin))
     {
         result = reduct_emit_region(emitter, origin, target);
     }
-    else if (origin->ownerKind == REDUCT_RVSDG_OWNER_NODE)
-    {
-        result = reduct_emit_node(emitter, origin->node, target);
-    }
     else
     {
-        result = REDUCT_EMITTER_EXPR_NONE;
+        result = reduct_emit_node(emitter, origin->node, target);
     }
 
     if (result.type == REDUCT_EMITTER_EXPR_TYPE_NONE)
@@ -1018,7 +999,7 @@ static reduct_emitter_expr_t reduct_emit_origin(reduct_emitter_t* emitter, reduc
         return result;
     }
 
-    if (origin->ownerKind == REDUCT_RVSDG_OWNER_NODE)
+    if (!reduct_rvsdg_origin_is_argument(origin))
     {
         result.origin = origin;
         reduct_emitter_cache_put(emitter, origin, result);
@@ -1032,13 +1013,11 @@ static reduct_function_t* reduct_emit_function(reduct_t* reduct, reduct_rvsdg_no
 {
     assert(reduct != NULL);
     assert(lambda != NULL);
-    assert(lambda->type == REDUCT_RVSDG_NODE_TYPE_LAMBDA);
+    assert(reduct_rvsdg_node_is_lambda(lambda));
     assert(lambda->firstRegion != NULL);
 
     reduct_function_t* function = reduct_function_new(reduct);
-    reduct_item_t* functionItem = REDUCT_CONTAINER_OF(function, reduct_item_t, function);
-    reduct_item_t* lambdaItem = REDUCT_CONTAINER_OF(lambda, reduct_item_t, rvsdgNode);
-    functionItem->site = lambdaItem->site;
+    REDUCT_FUNCTION_TO_ITEM(function)->site = REDUCT_RVSDG_NODE_TO_ITEM(lambda)->site;
     if (lambda->flags & REDUCT_RVSDG_NODE_FLAGS_LAMBDA_VARIADIC)
     {
         function->flags |= REDUCT_FUNCTION_FLAG_VARIADIC;
@@ -1048,13 +1027,13 @@ static reduct_function_t* reduct_emit_function(reduct_t* reduct, reduct_rvsdg_no
     reduct_emitter_init(&emitter, reduct, function, lambda);
 
     reduct_rvsdg_region_t* body = lambda->firstRegion;
-    function->arity = (uint32_t)body->argumentCount - (uint32_t)lambda->inputCount;
+    function->arity = reduct_rvsdg_node_lambda_arity(lambda);
     reduct_function_set_capture_count(reduct, function, lambda->inputCount);
     emitter.topReg = (uint16_t)function->arity;
 
     for (uint32_t i = 0; i < function->arity; i++)
     {
-        reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_get_argument(body, (uint16_t)i);
+        reduct_rvsdg_origin_t* arg = reduct_rvsdg_region_argument(body, (uint16_t)i);
         if (arg->edgeCount > 0)
         {
             reduct_emitter_cache_put(&emitter, arg, REDUCT_EMITTER_EXPR_REG((reduct_reg_t)i));
@@ -1065,7 +1044,8 @@ static reduct_function_t* reduct_emit_function(reduct_t* reduct, reduct_rvsdg_no
         }
     }
 
-    reduct_emitter_expr_t expr = reduct_emit_origin(&emitter, body->result->edge->origin, REDUCT_REGISTER_RETURN);
+    reduct_emitter_expr_t expr =
+        reduct_emit_origin(&emitter, reduct_rvsdg_user_origin(body->result), REDUCT_REGISTER_RETURN);
     reduct_emitter_expr_flush(&emitter, &expr, REDUCT_REGISTER_RETURN);
 
     reduct_emitter_deinit(&emitter);
@@ -1081,7 +1061,7 @@ REDUCT_API reduct_handle_t reduct_emit(reduct_t* reduct, reduct_handle_t graph)
 
     reduct_rvsdg_node_t* root = REDUCT_HANDLE_TO_RVSDG_NODE(graph);
 
-    if (root->type != REDUCT_RVSDG_NODE_TYPE_LAMBDA)
+    if (!reduct_rvsdg_node_is_lambda(root))
     {
         const reduct_rvsdg_node_info_t* info = reduct_rvsdg_node_get_info(root->type);
         REDUCT_ERROR_THROW(reduct, "expected RVSDG lambda node as root, got %s", info->name);
