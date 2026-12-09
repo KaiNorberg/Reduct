@@ -1,0 +1,50 @@
+(def big (range 0 1000))
+(def double (lambda (x) (* x 2)))
+(def is-even (lambda (x) (== (% x 2) 0)))
+(def add (lambda (a b) (+ a b)))
+(def pairs (map (range 0 300) (lambda (i) (list i (* i i)))))
+(def nested (map (range 0 300) (lambda (i) (reduce (map (range 0 200) (lambda (j) (+ i j))) 0 add))))
+
+(-> (world!)
+    (assert! (== (len (map big double)) 1000) "map should keep the length of a large list")
+    (assert! (== (nth (map big double) 0) 0) "map should map the first item of a large list")
+    (assert! (== (nth (map big double) 517) 1034) "map should map each item at its own index")
+    (assert! (== (nth (map big double) 999) 1998) "map should map the last item of a large list")
+    (assert! (== (reduce (map big double) 0 add) 999000) "map should map every item of a large list exactly once")
+
+    (assert! (== (nth (nth pairs 17) 1) 289) "map should keep heap allocated results alive across the join")
+    (assert! (== (len (nth pairs 299)) 2) "map should not lose or duplicate results of a large list")
+
+    (assert! (== (len (filter big is-even)) 500) "filter should keep every matching item of a large list")
+    (assert! (== (nth (filter big is-even) 0) 0) "filter should keep the items in the order of the source list")
+    (assert! (== (nth (filter big is-even) 499) 998) "filter should keep the final matching item of a large list")
+    (assert! (== (len (filter big (lambda (x) true))) 1000) "filter should keep every item when the predicate always holds")
+    (assert! (== (filter big (lambda (x) (> x 5000))) ()) "filter should return an empty list when nothing matches")
+
+    (assert! (== (find big is-even) 0) "find should return the first matching item, not one from another chunk")
+    (assert! (== (find big (lambda (x) (== x 517))) 517) "find should return the matching item")
+    (assert! (== (find big (lambda (x) (> x 5000))) ()) "find should return nil when no item matches")
+
+    (assert! (== (len nested) 300) "map should support nested parallel evaluation")
+    (assert! (== (nth nested 0) 19900) "nested parallel map should compute every inner list")
+    (assert! (== (nth nested 5) 20900) "nested parallel map should compute the inner list of each index")
+
+    (assert! (== (try (lambda () (map big (lambda (x) (if (== x 300) (throw! "boom") x))))
+                      (lambda (msg) msg))
+                   "boom")
+             "map should propagate an error raised in a parallel chunk")
+
+    (assert! (== (try (lambda () (filter big (lambda (x) (if (== x 700) (throw! "bang") (is-even x)))))
+                      (lambda (msg) msg))
+                   "bang")
+             "filter should propagate an error raised in a parallel chunk")
+
+    (assert! (== (try (lambda () (find big (lambda (x) (if (== x 900) (throw! "bong") false))))
+                      (lambda (msg) msg))
+                   "bong")
+             "find should propagate an error raised in a parallel chunk")
+
+    (assert! (== (reduce (map (range 0 12) (lambda (i) (reduce nested 0 add))) 0 add)
+                 (* 12 (reduce nested 0 add)))
+             "nested parallel work should not exhaust the scratch stack")
+)

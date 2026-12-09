@@ -1,11 +1,11 @@
 #include "reduct/arena.h"
 #include "reduct/build.h"
-#include <reduct/atom.h>
 #include <reduct/core.h>
 #include <reduct/eval.h>
 #include <reduct/gc.h>
 #include <reduct/item.h>
 #include <reduct/module.h>
+#include <reduct/string.h>
 
 static size_t reduct_get_cpu_count(void)
 {
@@ -30,6 +30,8 @@ REDUCT_API reduct_t* reduct_new(void)
     global->argc = 0;
     global->argv = NULL;
 
+    timespec_get(&global->startTime, TIME_UTC);
+
     reduct_module_global_init(&global->module);
 
     global->threadCount = reduct_get_cpu_count();
@@ -40,7 +42,7 @@ REDUCT_API reduct_t* reduct_new(void)
         return NULL;
     }
 
-    reduct_atom_global_init(&global->atom);
+    reduct_string_global_init(&global->string);
     reduct_native_global_init(&global->native);
     reduct_item_global_init(&global->item);
     reduct_gc_global_init(&global->gc);
@@ -110,7 +112,7 @@ REDUCT_API void reduct_free(reduct_t* reduct)
     }
 
     reduct_item_global_deinit(reduct, &global->item);
-    reduct_atom_global_deinit(&global->atom);
+    reduct_string_global_deinit(&global->string);
     reduct_native_global_deinit(&global->native);
     reduct_gc_global_deinit(&global->gc);
     reduct_schema_global_deinit(&global->schema);

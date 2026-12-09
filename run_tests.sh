@@ -32,30 +32,43 @@ fi
 
 echo -e "${GREEN}Build successful: $REDUCT_BIN created.${NC}"
 echo "----------------------------------------------------"
-echo "Step 2: Running tests from /tests directory..."
+echo "Step 2: Running tests from /tests directory at each optimization level..."
 
 TEST_COUNT=0
 FAIL_COUNT=0
+LEVELS=(0 1 2 3)
+declare -a LEVEL_FAIL
+TEST_LOG="$(mktemp)"
+trap 'rm -f "$TEST_LOG"' EXIT
 
-for test_file in $(find tests/ -maxdepth 1 -name "*.rdt"); do
-    TEST_COUNT=$((TEST_COUNT + 1))
-    echo "Testing $test_file ... "
+for level in "${LEVELS[@]}"; do
+    LEVEL_FAIL[$level]=0
+    echo ""
+    echo -e "${YELLOW}-O${level}${NC}"
 
-    if ASAN_OPTIONS=halt_on_error=1 "$REDUCT_BIN" "$test_file"; then
-        echo ""
-        echo -e "${GREEN}PASS${NC}"
-    else
-        echo ""
-        echo -e "${RED}FAIL${NC}"
-        FAIL_COUNT=$((FAIL_COUNT + 1))
-    fi
+    for test_file in $(find tests/ -maxdepth 1 -name "*.rdt" | sort); do
+        TEST_COUNT=$((TEST_COUNT + 1))
+        printf "  %-32s " "$(basename "$test_file")"
+
+        if ASAN_OPTIONS=halt_on_error=1 "$REDUCT_BIN" "-O${level}" "$test_file" > "$TEST_LOG" 2>&1; then
+            echo -e "${GREEN}PASS${NC}"
+        else
+            echo -e "${RED}FAIL${NC}"
+            sed "s/^/    /" "$TEST_LOG"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            LEVEL_FAIL[$level]=$((LEVEL_FAIL[$level] + 1))
+        fi
+    done
 done
 
-if [ $FAIL_COUNT -eq 0 ]; then
-    echo -e "${GREEN}All $TEST_COUNT regression tests passed.${NC}"
-else
-    echo -e "${RED}$FAIL_COUNT/$TEST_COUNT regression tests failed.${NC}"
-fi
+echo ""
+for level in "${LEVELS[@]}"; do
+    if [ "${LEVEL_FAIL[$level]}" -eq 0 ]; then
+        echo -e "  -O${level} : ${GREEN}all passed${NC}"
+    else
+        echo -e "  -O${level} : ${RED}${LEVEL_FAIL[$level]} of $((TEST_COUNT / ${#LEVELS[@]})) failed${NC}"
+    fi
+done
 
 echo "----------------------------------------------------"
 echo "Step 3: Building fuzzer target..."
@@ -111,9 +124,9 @@ echo ""
 echo "===================================================="
 
 if [ $FAIL_COUNT -eq 0 ]; then
-    echo -e "  Regression tests : ${GREEN}PASSED ($TEST_COUNT/$TEST_COUNT)${NC}"
+    echo -e "  Regression tests : ${GREEN}PASSED ($TEST_COUNT/$TEST_COUNT runs, -O0 to -O3)${NC}"
 else
-    echo -e "  Regression tests : ${RED}FAILED ($((TEST_COUNT - FAIL_COUNT))/$TEST_COUNT passed)${NC}"
+    echo -e "  Regression tests : ${RED}FAILED ($((TEST_COUNT - FAIL_COUNT))/$TEST_COUNT runs passed)${NC}"
 fi
 
 CRASH_FILES=("$CRASH_DIR"/crash-* "$CRASH_DIR"/timeout-* "$CRASH_DIR"/leak-*)

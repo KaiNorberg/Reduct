@@ -1,10 +1,10 @@
-#include <reduct/atom.h>
 #include <reduct/core.h>
 #include <reduct/eval.h>
 #include <reduct/gc.h>
 #include <reduct/handle.h>
 #include <reduct/item.h>
 #include <reduct/list.h>
+#include <reduct/string.h>
 #include <reduct/task.h>
 #include <threads.h>
 

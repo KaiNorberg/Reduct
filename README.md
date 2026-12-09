@@ -70,12 +70,13 @@ Finally, restart Visual Studio Code.
 
 ## Introduction
 
-Within Reduct, all expressions are either atoms or lists, where an atom is a sequence of characters and a list is a sequence of expressions enclosed in parentheses.
+Within Reduct, every expression is a string, a number, or a list, where a string is a sequence of characters, a number is
+a double, and a list is a sequence of expressions enclosed in parentheses.
 
 For example:
 
 ```lisp
-("atom1" atom2 3.14 (4atom 5678)) // A list containing three atoms and a list.
+("a1" b2 3.14 (4c 5678)) // A list of two strings, a number, and a list.
 ```
 
 The tree structure that this creates is referred to as an Abstract Syntax Tree (AST), and for some use cases, that will be enough.
@@ -89,26 +90,36 @@ Evaluation is the process of recursively reducing an AST into another, simpler, 
 For example:
 
 ```lisp
-(+ 1 2) // Evaluates to "3"
-(* 3 4) // Evaluates to "12"
+(+ 1 2) // Evaluates to 3
+(* 3 4) // Evaluates to 12
 ```
 
 > Note that the top level expression is implicitly a `do` block, with the last evaluation being returned.
 
-### Atoms
+### Strings
 
-Atoms are the most basic building blocks of Reduct. They are sequences of characters (strings) that can represent text, numbers, or symbols.
+Strings are sequences of characters, and they hold text and nothing else. A symbol such as `my-variable` is a string, and
+so is a quoted literal such as `"hello"`; both are text, and a symbol is simply text that names something.
 
 ```lisp
-"This is a string atom"
-12345 // A number-shaped atom
-3.14159 // A number-shaped atom
-my-variable // A symbol-shaped atom
+"This is a string"
+my-variable // Also a string
 ```
 
-There are no explicit integers or floats within Reduct, only atoms with different "shapes".
+Quoting decides whether text is read literally or as the name of something, but it does not decide what a string is.
 
-An atom can be either string-shaped or number-shaped.
+### Numbers
+
+Numbers are written unquoted, for example `12345` is a number, while `"12345"` is a string, and the two are never equal.
+
+```lisp
+12345 // A number
+"12345" // Text, not a number
+(number "12345") // Reads text as a number
+(format "{}" 12345) // Writes a number as text
+```
+
+There are no separate integers and floats, every number is a double.
 
 ### Callables
 
@@ -121,7 +132,7 @@ There are three callable types: intrinsics, natives, and lambdas. Lambdas are de
 To call a callable, use it as the first item in a list:
 
 ```lisp
-((lambda (n) {n * n}) 5) // Evaluates to "25"
+((lambda (n) {n * n}) 5) // Evaluates to 25
 ```
 
 Note that a list will be considered to be a function call if the first element is a callable, this rule applies recursively.
@@ -267,7 +278,7 @@ Comments are ignored by the parser and can be used to document your code.
 
 ### Association Lists
 
-The parser provides syntax sugar around the `get-in` native such that any atom followed by a `.` and another atom or list (e.g., `a.b`), that does not evaluate to a number-shaped atom, will be expanded into a `get-in` call.
+The parser provides syntax sugar around the `get-in` native such that any symbol followed by a `.` and another string or list (e.g., `a.b`) will be expanded into a `get-in` call.
 
 For example:
 
@@ -398,7 +409,7 @@ As an example, locals can be used to create a more traditional "function definit
 ```lisp
 (def add (lambda (a b) (+ a b)))
 
-(add 1 2) // Evaluates to "3"
+(add 1 2) // Evaluates to 3
 ```
 
 ## Side Effects
@@ -639,7 +650,7 @@ reduct_native_t natives[] = {
 reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
 ```
 
-All Reduct standard library functions are available in C, for example, `reduct_is_atom()`, `reduct_assoc()`, etc.
+All Reduct standard library functions are available in C, for example, `reduct_is_string()`, `reduct_assoc()`, etc.
 
 ### C Schema
 
@@ -869,7 +880,8 @@ The grammar of Reduct is designed to be as straight forward as possible, the ful
 ```ebnf
 file = [ shebang ], { expression | white_space | comment } ;
 expression = item | infix ;
-item = list | atom ;
+handle = item | number ;
+item = list | string ;
 
 infix =  "{", { expression | white_space | comment }, "}" ;
 
@@ -880,13 +892,11 @@ list = "(", { expression | white_space | comment }, ")" ;
 callable = symbol | lambda ;
 lambda = "(", "lambda", "(", { symbol }, ")", { expression }, ")" ;
 
-atom = string | symbol | number ;
-
-string = '"', { character | white_space | escape_sequence }, '"' ;
+string = quoted_string | symbol ;
+quoted_string = '"', { character | white_space | escape_sequence }, '"' ;
 symbol = character, { character } ;
 
 number = decimal_integer | hex_integer | octal_integer | binary_integer | float ;
-float = float_number | float_naked_decimal | float_trailing_decimal | scientific_number | special_float ;
 
 truthy = expression - nil ;
 falsy  = nil ;
@@ -938,6 +948,10 @@ lower_case = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "
 ```
 
 > Note the difference between the terms "item" and "expression", the term "item" will be used to refer to the in memory structure while a "expression" refers to the textual representation of an item. Meaning that an expression evaluates to an item.
+>
+> An unquoted symbol whose text reads as a number is that number, so `1.5` and `4` are numbers while `4atom` is a string, and
+> quoting decides the rest: `"1.5"` is always a string. A symbol containing dots is dot access, so `1.5.5` reads as
+> `(get-in 1 ("5" "5"))`.
 
 Included is a list of the final value for each escape sequence:
 
@@ -1002,14 +1016,14 @@ For example:
     (reduce numbers 0 +)
 ))
 
-(sum 1 2 3) // Evaluates to "6"
+(sum 1 2 3) // Evaluates to 6
 ```
 
 **`(-> <initial: expression> {step: expression}) -> <item>`**
 
 Returns the result of a series of threaded expressions, where the result of each expression is passed as the first argument to the next.
 
-**`(def <name: atom> <value: item>) -> <value: item>`**
+**`(def <name: string> <value: item>) -> <value: item>`**
   
 Defines a variable with the given name and value within the current scope.
 
@@ -1022,7 +1036,7 @@ For example:
     (def x 10)
     (def y 20)
     (+ x y)
-) // Evaluates to "30"
+) // Evaluates to 30
 
 (let ((x 10) (y 20))
     (+ x y)
@@ -1202,9 +1216,9 @@ Returns an empty list representing the "world state". Intended to be utilized fo
 
 Evaluates `<cond>`. If it is falsy, the evaluation fails and throws an error with `<msg>` as the message. Will return the provided state as the first argument for easy threading.
 
-**`(throw! <msg: atom>)`**
+**`(throw! <msg: string>)`**
 
-Throws an error with the given atom being the error message.
+Throws an error with the given string being the error message.
 
 **`(try <callable> <catch: lambda>) -> <item>`**
 
@@ -1254,15 +1268,17 @@ Returns the first item in the list for which the `<callable>` returns a truthy v
 
 #### Sequences (Lists & Strings)
 
+Lists and strings are limited to 4294967295 items or characters, an operation that would produce a longer sequence throws an error.
+
 **`(len <item>) -> <number>`**
 
-Returns the total number of items in the list and the number of characters in the atom.
+Returns the total number of items in the list and the number of characters in the string.
 
 **`(nth <item> <n: number> [default: item]) -> <item>`**
 
-Returns the n-th item of a list or the n-th character of an atom as a new atom, if n is negative, it returns the n-th item or character from the end.
+Returns the n-th item of a list or the n-th character of a string as a new string. A negative index counts from the end of the sequence, so `-1` is the final item and `-2` the one before it.
 
-If the index is out of bounds, returns `[default]` or `nil`.
+If the index is out of bounds, returns `[default]` or `nil`. An index that is still negative after counting from the end is out of bounds, so `(nth '(1 2 3) -5)` returns `nil` rather than an error.
 
 **`(range [start: number] <end: number> [step: number]) -> <list>`**
 
@@ -1274,7 +1290,9 @@ Returns a new list containing the original item repeated `<n>` times.
 
 **`(concat {item}) -> <item>`**
 
-Returns a new atom or list by concatenating all items. If any of the items is a list, the result will be a list, otherwise it will be an atom.
+Returns a new string or list by concatenating all items. If any of the items is a list, the result will be a list, otherwise it will be a string.
+
+When the result is a list, each list argument contributes all of its items and any other argument contributes a single item, so `(concat '(1 2) "x")` returns `(1 2 "x")`.
 
 **`(append <list> {item}) -> <item>`**
 
@@ -1284,41 +1302,41 @@ Returns a new list by appending all items to the end of the first argument.
 
 Returns a new list by prepending all items to the beginning of the first argument.
 
-**`(first <item>) -> <atom>`**
+**`(first <item>) -> <string>`**
 
-Returns the first item of a list or the first character of an atom as a new atom.
+Returns the first item of a list or the first character of a string as a new string.
 
-**`(last <item>) -> <atom>`**
+**`(last <item>) -> <string>`**
 
-Returns the last item of a list or the last character of an atom as a new atom.
+Returns the last item of a list or the last character of a string as a new string.
 
 **`(rest <item>) -> <item>`**
 
-Returns a new list containing all except the first item of a list or an atom containing all except the first character of an atom.
+Returns a new list containing all except the first item of a list or a string containing all except the first character of a string.
 
 **`(init <item>) -> <item>`**
 
-Returns a new list containing all but the last item of a list or an atom containing all but the last character of an atom.
+Returns a new list containing all but the last item of a list or a string containing all but the last character of a string.
 
 **`(slice <item> <start: number> [end: number]) -> <item>`**
 
-Returns a sub-list or sub-atom of `<item>` starting from the `<start>` index to the `<end>` index. If `<end>` is not provided, it slices to the end of the item. Negative indices can be used to count from the end.
+Returns a sub-list or sub-string of `<item>` starting from the `<start>` index to the `<end>` index. If `<end>` is not provided, it slices to the end of the item. Negative indices can be used to count from the end.
 
 **`(assoc <item> <n: number> <value: item> [fill: item]) -> <item>`**
 
-Returns a new list or atom with the n-th element replaced by `<value>`. If n is negative, it replaces the n-th item or character from the end.
+Returns a new list or string with the n-th element replaced by `<value>`. If n is negative, it replaces the n-th item or character from the end.
 
-If the index is out of bounds and a `fill` value is provided, the list or atom will be extended to accommodate the new value using `fill` as padding. If no `fill` value is provided, an out of bounds access will throw an error.
+If the index is out of bounds and a `fill` value is provided, the list or string will be extended to accommodate the new value using `fill` as padding. If no `fill` value is provided, an out of bounds access will throw an error.
 
 **`(dissoc <item> <n: number>) -> <item>`**
 
-Returns a new list or atom with the n-th element removed. If n is negative, it removes the n-th item or character from the end.
+Returns a new list or string with the n-th element removed. If n is negative, it removes the n-th item or character from the end.
 
 **`(update <item> <n: number> <callable> [fill: item]) -> <item>`**
 
-Returns a new list or atom with the n-th element updated by applying `<callable>` to it. The `<callable>` must accept a single argument. If n is negative, it updates the n-th item or character from the end.
+Returns a new list or string with the n-th element updated by applying `<callable>` to it. The `<callable>` must accept a single argument. If n is negative, it updates the n-th item or character from the end.
 
-If the index is out of bounds and a `fill` value is provided, the list or atom will be extended to accommodate the new value using `fill` as padding, and the `callable` will be applied to the `fill` value to produce the new element. If no `fill` value is provided, an out of bounds access will throw an error.
+If the index is out of bounds and a `fill` value is provided, the list or string will be extended to accommodate the new value using `fill` as padding, and the `callable` will be applied to the `fill` value to produce the new element. If no `fill` value is provided, an out of bounds access will throw an error.
 
 **`(index-of <item> <subitem: item>) -> <number>`**
 
@@ -1328,7 +1346,7 @@ If the subitem is not found, returns nil.
 
 **`(reverse <item>) -> <item>`**
 
-Returns a new list containing the items of `<item>` in reverse order or an atom containing the characters of `<item>` in reverse order.
+Returns a new list containing the items of `<item>` in reverse order or a string containing the characters of `<item>` in reverse order.
 
 **`(flatten <list> [depth: number]) -> <list>`**
 
@@ -1336,11 +1354,11 @@ Returns a new list with all sub-lists flattened into a single list. If a `depth`
 
 **`(contains? <item> <subitem: item>) -> <true|false>`**
 
-Returns `true` if the provided item is an atom that contains the subitem as a substring or a list that contains an item equal to the subitem, otherwise `false`.
+Returns `true` if the provided item is a string that contains the subitem as a substring or a list that contains an item equal to the subitem, otherwise `false`.
 
 **`(replace <item> <old: item> <new: item>) -> <item>`**
 
-Returns a new atom or list with all occurrences of `<old>` replaced by `<new>`.
+Returns a new string or list with all occurrences of `<old>` replaced by `<new>`.
 
 **`(unique <list>) -> <list>`**
 
@@ -1348,26 +1366,32 @@ Returns a new list containing only the unique items from the provided list, pres
 
 **`(chunk <list> <n: number>) -> <list>`**
 
-Returns a new list of sub-lists, where each sub-list contains <n> items from the original list.
+Returns a new list of sub-lists, where each sub-list contains <n> items from the original list. The final sub-list may be shorter. A chunk size that is larger than the list produces a single sub-list, and `<n>` must be positive.
 
-**`(get-in <list> <path: list|atom> [default: item]) -> <item>`**
+**`(get-in <list> <path: list|string> [default: item]) -> <item>`**
 
-Returns the second item of the sub-list at the specified path within a nested association list. The path can be an atom for a single level or a list for nested access. If the path is not found, returns `[default]` or `nil`.
+Returns the second item of the sub-list at the specified path within a nested association list. The path can be a string for a single level or a list for nested access. If the path is not found, returns `[default]` or `nil`.
+
+Every key in the path must be a string, keys are compared by identity.
 
 ```lisp
 (def data (("a" 1) ("b" 2) ("c" ("d" 3))))
 (get-in data ("c" "d")) // Returns "3"
 ```
 
-**`(assoc-in <list> <path: list|atom> <value: item>) -> <list>`**
+**`(assoc-in <list> <path: list|string> <value: item>) -> <list>`**
 
 Returns a new list with the value at the specified path replaced by `<value>`. If the path does not exist, it will be created.
 
-**`(dissoc-in <list> <path: list|atom>) -> <list>`**
+Every key in the path must be a string.
+
+**`(dissoc-in <list> <path: list|string>) -> <list>`**
 
 Returns a new list with the item at the specified path removed.
 
-**`(update-in <list> <path: list|atom> <callable>) -> <list>`**
+Every key in the path must be a string.
+
+**`(update-in <list> <path: list|string> <callable>) -> <list>`**
 
 Returns a new list with the value at the specified path updated by applying `<callable>` to it.
 
@@ -1383,13 +1407,13 @@ Returns a new list containing the second item of every sub-list.
 
 Returns a new list containing all unique keys from all provided association lists, with values from later lists overwriting those from earlier ones.
 
-**`(explode <atom> {atom}) -> <list>`**
+**`(explode <string> {string}) -> <list>`**
 
-Returns the provided atoms as a list of the integer values for each character.
+Returns the provided strings as a list of the integer values for each character.
 
-**`(implode <list> {list}) -> <atom>`**
+**`(implode <list> {list}) -> <string>`**
 
-Returns a new atom created by converting the provided lists of integer values back into their corresponding ASCII characters.
+Returns a new string created by converting the provided lists of integer values back into their corresponding ASCII characters.
 
 ---
 
@@ -1397,43 +1421,43 @@ Returns a new atom created by converting the provided lists of integer values ba
 
 **`(starts-with? <item> <prefix: item>) -> <true|false>`**
 
-Returns `true` if the provided item is an atom that starts with the prefix or a list whose first item is the prefix, otherwise `false`.
+Returns `true` if the provided item is a string that starts with the prefix or a list whose first item is the prefix, otherwise `false`.
 
 **`(ends-with? <item> <suffix: item>) -> <true|false>`**
 
-Returns `true` if the provided item is an atom that ends with the suffix or a list whose last item is the suffix, otherwise `false`.
+Returns `true` if the provided item is a string that ends with the suffix or a list whose last item is the suffix, otherwise `false`.
 
 **`(join <list> <separator: string>) -> <string>`**
 
-Returns a new atom created by joining all items in `<list>` with `<separator>`.
+Returns a new string created by joining all items in `<list>` with `<separator>`. Every item must be a string.
 
-**`(split <atom: string> <separator: string>) -> <list>`**
+**`(split <string: string> <separator: string>) -> <list>`**
 
-Returns a new list by splitting `<atom>` into sub-atoms at each occurrence of `<separator>`.
+Returns a new list by splitting `<string>` into sub-strings at each occurrence of `<separator>`. An empty separator splits the string into its individual characters. A separator that is longer than the string can never match, so the whole string is returned as the only part.
 
-**`(upper <atom: string>) -> <string>`**
+**`(upper <string: string>) -> <string>`**
 
-Returns a new atom with all characters converted to uppercase.
+Returns a new string with all characters converted to uppercase.
 
-**`(lower <atom: string>) -> <string>`**
+**`(lower <string: string>) -> <string>`**
 
-Returns a new atom with all characters converted to lowercase.
+Returns a new string with all characters converted to lowercase.
 
-**`(trim <atom: string>) -> <string>`**
+**`(trim <string: string>) -> <string>`**
 
-Returns a new atom with leading and trailing whitespace removed.
+Returns a new string with leading and trailing whitespace removed.
 
 ---
 
 #### Introspection
 
-**`(atom? <item> {item}) -> <true|false>`**
+**`(string? <item> {item}) -> <true|false>`**
 
-Returns `true` if all items are atoms, otherwise `false`.
+Returns `true` if all items are strings, otherwise `false`. Numbers are not strings.
 
 **`(number? <item> {item}) -> <true|false>`**
 
-Returns `true` if all items are number shaped atoms, otherwise `false`.
+Returns `true` if all items are numbers, otherwise `false`.
 
 **`(lambda? <item> {item}) -> <true|false>`**
 
@@ -1453,7 +1477,7 @@ Returns `true` if all items are lists, otherwise `false`.
 
 **`(empty? <item> {item}) -> <true|false>`**
 
-Returns `true` if all items are empty lists `()`, or empty atoms `""`, otherwise `false`.
+Returns `true` if all items are empty lists `()` or empty strings `""`, otherwise `false`. Only lists and strings can be tested, any other type is an error.
 
 **`(nil? <item> {item}) -> <true|false>`**
 
@@ -1475,9 +1499,15 @@ Will stop evaluating arguments as soon as one is equal.
 
 #### Type Casting
 
-**`(number <atom>) -> <number>`**
+**`(number <string>) -> <number>`**
 
-Returns the number representation of the atom.
+Reads the string as a number, returning a number argument unchanged. Raises an error if the text does not spell a number.
+
+---
+
+**`(string <number>) -> <string>`**
+
+Writes a number as text, returning a string argument unchanged.
 
 ---
 
@@ -1487,17 +1517,17 @@ Returns the number representation of the atom.
 
 Evaluates the provided item and returns the result.
 
-**`(parse <atom>) -> <expression>`**
+**`(parse <string>) -> <expression>`**
 
 Parses the provided string into a Reduct expression without evaluating it.
 
-**`(run <atom>) -> <item>`**
+**`(run <string>) -> <item>`**
 
 Parses and evaluates the provided string.
 
 **`(read-file! <path: string>) -> <string>`**
 
-Reads the file at the given path and returns its contents as a string atom.
+Reads the file at the given path and returns its contents as a string.
 
 **`(write-file! <state: item> <path: string> <content: item>) -> <state: item>`**
 
@@ -1505,11 +1535,11 @@ Writes the string representation of `<content>` to the file at the given path an
 
 **`(read-line!) -> <string>`**
 
-Reads a single line of input from the standard input and returns it as an atom.
+Reads a single line of input from the standard input and returns it as a string.
 
 **`(read-char!) -> <string>`**
 
-Reads a single character from the standard input and returns it as an atom.
+Reads a single character from the standard input and returns it as a string.
 
 **`(print! <state: item> {item}) -> <state: item>`**
 
@@ -1519,11 +1549,11 @@ Prints the string representation of all arguments to the standard output. Return
 
 Prints the string representation of all arguments to the standard output, followed by a newline. Returns the provided state.
 
-**`(ord <atom: string>) -> <number>`**
+**`(ord <string: string>) -> <number>`**
 
 Converts an ascii character to its integer value.
 
-**`(chr <number>) -> <atom>`**
+**`(chr <number>) -> <string>`**
 
 Converts an integer value to its ascii character.
 

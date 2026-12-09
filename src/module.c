@@ -367,7 +367,7 @@ REDUCT_API reduct_handle_t reduct_module_import(struct reduct* reduct, reduct_ha
 
     const char* pathStr;
     size_t pathLen;
-    reduct_handle_atom_string(reduct, &path, &pathStr, &pathLen);
+    reduct_handle_string_data(reduct, path, &pathStr, &pathLen);
     reduct_module_resolve_path(reduct, pathStr, pathLen, pathBuf, REDUCT_PATH_MAX, true);
     char* pathString = pathBuf;
 
@@ -409,13 +409,13 @@ REDUCT_API reduct_handle_t reduct_module_import(struct reduct* reduct, reduct_ha
 
         const char* compilerStr;
         size_t compilerLen;
-        reduct_handle_atom_string(reduct, &compiler, &compilerStr, &compilerLen);
+        reduct_handle_string_data(reduct, compiler, &compilerStr, &compilerLen);
 
         const char* compilerArgsStr;
         size_t compilerArgsLen;
         if (!REDUCT_HANDLE_IS_NIL(compilerArgs))
         {
-            reduct_handle_atom_string(reduct, &compilerArgs, &compilerArgsStr, &compilerArgsLen);
+            reduct_handle_string_data(reduct, compilerArgs, &compilerArgsStr, &compilerArgsLen);
         }
 
         size_t bufferCapacity = compilerLen + (!REDUCT_HANDLE_IS_NIL(compilerArgs) ? compilerArgsLen : 0) +

@@ -1,11 +1,11 @@
 #ifndef REDUCT_HANDLE_H
 #define REDUCT_HANDLE_H 1
 
-#include <reduct/atom.h>
 #include <reduct/defs.h>
 #include <reduct/error.h>
 #include <reduct/item.h>
 #include <reduct/standard.h>
+#include <reduct/string.h>
 
 #include <math.h>
 
@@ -41,8 +41,8 @@ struct reduct;
 typedef enum
 {
     REDUCT_HANDLE_TYPE_NONE = 0,   ///< Invalid type.
-    REDUCT_HANDLE_TYPE_NUMBER,     ///< Handle is a number or references a number shaped atom.
-    REDUCT_HANDLE_TYPE_ATOM,       ///< Handle is a reference to an atom.
+    REDUCT_HANDLE_TYPE_NUMBER,     ///< Handle is a number.
+    REDUCT_HANDLE_TYPE_STRING,     ///< Handle is a reference to a string.
     REDUCT_HANDLE_TYPE_LIST,       ///< Handle is a reference to a list.
     REDUCT_HANDLE_TYPE_FUNCTION,   ///< Handle is a reference to a function.
     REDUCT_HANDLE_TYPE_CLOSURE,    ///< Handle is a reference to a closure.
@@ -87,12 +87,12 @@ typedef enum
     ((reduct_handle_t){REDUCT_HANDLE_TAG_ITEM | ((uintptr_t)(void*)(_ptr) & REDUCT_HANDLE_MASK_PTR)})
 
 /**
- * @brief Create a handle from an atom pointer.
+ * @brief Create a handle from a string pointer.
  *
- * @param _atom The pointer to the reduct_atom_t.
+ * @param _string The pointer to the reduct_string_t.
  * @return The handle.
  */
-#define REDUCT_HANDLE_FROM_ATOM(_atom) REDUCT_HANDLE_FROM_ITEM(REDUCT_ATOM_TO_ITEM(_atom))
+#define REDUCT_HANDLE_FROM_STRING(_string) REDUCT_HANDLE_FROM_ITEM(REDUCT_STRING_TO_ITEM(_string))
 
 /**
  * @brief Create a handle from a list pointer.
@@ -183,16 +183,6 @@ typedef enum
 #define REDUCT_HANDLE_IS_NUMBER(_handle) (((_handle)._value) >= REDUCT_HANDLE_OFFSET_NUMBER)
 
 /**
- * @brief Check if a handle is a number or references a number shaped item.
- *
- * @param _handle Pointer to the handle.
- * @return Non-zero if the handle is number shaped, zero otherwise.
- */
-#define REDUCT_HANDLE_IS_NUMBER_SHAPED(_handle) \
-    (REDUCT_HANDLE_IS_NUMBER(_handle) || \
-        (REDUCT_HANDLE_IS_ATOM(_handle) && reduct_atom_is_number(REDUCT_HANDLE_TO_ATOM(_handle))))
-
-/**
  * @brief Get the high-level type of a handle.
  *
  * @param handle Pointer to the handle.
@@ -225,12 +215,13 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 #define REDUCT_HANDLE_IS_NIL(_handle) (REDUCT_HANDLE_IS_LIST(_handle) && REDUCT_HANDLE_TO_LIST(_handle)->length == 0)
 
 /**
- * @brief Check if a handle is empty (nil or empty atom).
+ * @brief Check if a handle is empty (nil or empty string).
  *
  * @param _handle Pointer to the handle.
  */
 #define REDUCT_HANDLE_IS_EMPTY(_handle) \
-    (REDUCT_HANDLE_IS_NIL(_handle) || (REDUCT_HANDLE_IS_ATOM(_handle) && REDUCT_HANDLE_TO_ATOM(_handle)->length == 0))
+    (REDUCT_HANDLE_IS_NIL(_handle) || \
+        (REDUCT_HANDLE_IS_STRING(_handle) && REDUCT_HANDLE_TO_STRING(_handle)->length == 0))
 
 /**
  * @brief Check if a handle is an item.
@@ -241,13 +232,13 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 #define REDUCT_HANDLE_IS_ITEM(_handle) ((((_handle)._value) & REDUCT_HANDLE_MASK_TAG) == REDUCT_HANDLE_TAG_ITEM)
 
 /**
- * @brief Check if a handle is an atom.
+ * @brief Check if a handle is a string.
  *
  * @param _handle Pointer to the handle.
- * @return Non-zero if the handle is an atom, zero otherwise.
+ * @return Non-zero if the handle is a string, zero otherwise.
  */
-#define REDUCT_HANDLE_IS_ATOM(_handle) \
-    (REDUCT_HANDLE_IS_ITEM(_handle) && REDUCT_HANDLE_TO_ITEM(_handle)->type == REDUCT_ITEM_TYPE_ATOM)
+#define REDUCT_HANDLE_IS_STRING(_handle) \
+    (REDUCT_HANDLE_IS_ITEM(_handle) && REDUCT_HANDLE_TO_ITEM(_handle)->type == REDUCT_ITEM_TYPE_STRING)
 
 /**
  * @brief Check if a handle is a list.
@@ -335,7 +326,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
  * @return Non-zero if the handle is a native function, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_NATIVE(_reduct, _handle) \
-    (REDUCT_HANDLE_IS_ATOM(_handle) && reduct_atom_is_native(_reduct, REDUCT_HANDLE_TO_ATOM(_handle)))
+    (REDUCT_HANDLE_IS_STRING(_handle) && reduct_string_is_native(_reduct, REDUCT_HANDLE_TO_STRING(_handle)))
 
 /**
  * @brief Check if a handle is an intrinsic function.
@@ -345,7 +336,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
  * @return Non-zero if the handle is an intrinsic function, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_INTRINSIC(_reduct, _handle) \
-    (REDUCT_HANDLE_IS_ATOM(_handle) && reduct_atom_is_intrinsic(_reduct, REDUCT_HANDLE_TO_ATOM(_handle)))
+    (REDUCT_HANDLE_IS_STRING(_handle) && reduct_string_is_intrinsic(_reduct, REDUCT_HANDLE_TO_STRING(_handle)))
 
 /**
  * @brief Check if a handle is callable.
@@ -355,14 +346,6 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
  */
 #define REDUCT_HANDLE_IS_CALLABLE(_reduct, _handle) \
     (REDUCT_HANDLE_IS_LAMBDA(_handle) || REDUCT_HANDLE_IS_NATIVE(_reduct, _handle))
-
-/**
- * @brief Check if a handle either is an atom, or could be represented by an atom item.
- *
- * @param _handle Pointer to the handle.
- * @return Non-zero if the handle is atom-like, zero otherwise.
- */
-#define REDUCT_HANDLE_IS_ATOM_LIKE(_handle) (REDUCT_HANDLE_IS_NUMBER(_handle) || REDUCT_HANDLE_IS_ATOM(_handle))
 
 /**
  * @brief Get the number value of a handle.
@@ -402,12 +385,12 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 }
 
 /**
- * @brief Get the atom pointer of a handle.
+ * @brief Get the string pointer of a handle.
  *
  * @param _handle Pointer to the handle.
- * @return The atom pointer.
+ * @return The string pointer.
  */
-#define REDUCT_HANDLE_TO_ATOM(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->atom)
+#define REDUCT_HANDLE_TO_STRING(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->string)
 
 /**
  * @brief Get the list pointer of a handle.
@@ -509,46 +492,38 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     REDUCT_HANDLE_FROM_LIST(reduct_list_new_alist(_reduct, _count, __VA_ARGS__))
 
 /**
- * @brief Create an atom handle with a reserved size.
+ * @brief Create a string handle with a reserved buffer of the given length.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _len The length of the buffer.
  */
-#define REDUCT_HANDLE_CREATE_ATOM(_reduct, _len) REDUCT_HANDLE_FROM_ATOM(reduct_atom_new(_reduct, _len))
+#define REDUCT_HANDLE_CREATE_STRING_BUFFER(_reduct, _len) REDUCT_HANDLE_FROM_STRING(reduct_string_new(_reduct, _len))
 
 /**
- * @brief Create an atom handle from a string.
+ * @brief Create a string handle from a string.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _str The null-terminated string.
  */
 #define REDUCT_HANDLE_CREATE_STRING(_reduct, _str) \
-    REDUCT_HANDLE_FROM_ATOM(reduct_atom_lookup(_reduct, _str, strlen(_str), REDUCT_ATOM_LOOKUP_QUOTED))
+    REDUCT_HANDLE_FROM_STRING(reduct_string_lookup(_reduct, _str, strlen(_str), REDUCT_STRING_LOOKUP_QUOTED))
 
 /**
- * @brief Create an interned atom handle from a string.
+ * @brief Create an interned string handle from a string.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _str The null-terminated string.
  */
 #define REDUCT_HANDLE_CREATE_SYMBOL(_reduct, _str) \
-    REDUCT_HANDLE_FROM_ATOM(reduct_atom_lookup(_reduct, _str, strlen(_str), REDUCT_ATOM_LOOKUP_NONE))
+    REDUCT_HANDLE_FROM_STRING(reduct_string_lookup(_reduct, _str, strlen(_str), REDUCT_STRING_LOOKUP_NONE))
 
 /**
- * @brief Create an atom handle from a number.
- *
- * @param _reduct Pointer to the Reduct structure.
- * @param _val The number value.
- */
-#define REDUCT_HANDLE_CREATE_NUMBER(_reduct, _val) REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_number(_reduct, _val))
-
-/**
- * @brief Create an atom handle from a native function.
+ * @brief Create a string handle from a native function.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _fn The native function pointer.
  */
-#define REDUCT_HANDLE_CREATE_NATIVE(_reduct, _fn) REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_native(_reduct, _fn))
+#define REDUCT_HANDLE_CREATE_NATIVE(_reduct, _fn) REDUCT_HANDLE_FROM_STRING(reduct_string_new_native(_reduct, _fn))
 
 /**
  * @brief Create a future handle.
@@ -629,7 +604,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     do \
     { \
         double _bv, _cv; \
-        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
+        reduct_handle_require_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
         *(_a) = REDUCT_HANDLE_FROM_NUMBER(_bv _op _cv); \
     } while (0)
 
@@ -645,7 +620,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     do \
     { \
         double _bv, _cv; \
-        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
+        reduct_handle_require_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
         if (REDUCT_UNLIKELY(_cv == 0.0)) \
         { \
             REDUCT_ERROR_THROW(_reduct, "division by zero"); \
@@ -665,7 +640,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     do \
     { \
         double _bv, _cv; \
-        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
+        reduct_handle_require_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
         if (REDUCT_UNLIKELY(_cv == 0.0)) \
         { \
             REDUCT_ERROR_THROW(_reduct, "division by zero"); \
@@ -686,7 +661,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     do \
     { \
         double _bv, _cv; \
-        reduct_handle_as_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
+        reduct_handle_require_numbers((_reduct), (_b), (_c), &_bv, &_cv); \
         *(_a) = REDUCT_HANDLE_FROM_NUMBER((double)((int64_t)_bv _op(int64_t) _cv)); \
     } while (0)
 
@@ -751,17 +726,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     } while (0)
 
 /**
- * @brief Ensure that a handle is an item handle.
- *
- * If the handle is a number, it will be upgraded to an item handle by looking up a corresponding atom.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param handle The handle to ensure.
- */
-REDUCT_API void reduct_handle_ensure_item(struct reduct* reduct, reduct_handle_t* handle);
-
-/**
- * @brief Ensure that a handle is an item and return the pointer.
+ * @brief Ensure that a handle is a list or a string and return the pointer.
  *
  * @param reduct Pointer to the Reduct structure.
  * @param handle The handle.
@@ -772,65 +737,45 @@ static inline REDUCT_ALWAYS_INLINE struct reduct_item* reduct_handle_as_item(str
 {
     if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_ITEM(handle)))
     {
-        reduct_handle_ensure_item(reduct, &handle);
+        REDUCT_ERROR_THROW(reduct, "expected a list or a string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
     }
+
     return REDUCT_HANDLE_TO_ITEM(handle);
 }
 
 /**
- * @brief Retrieve the integer representation of the handle.
- *
- * Will cast number values to integers or retrieve number values stored within an atom referenced by the handle
- * if the handle is itself not a number.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param handle The handle.
- * @return The integer value.
- */
-static inline REDUCT_ALWAYS_INLINE int64_t reduct_handle_as_int(struct reduct* reduct, reduct_handle_t handle)
-{
-    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER(handle)))
-    {
-        return (int64_t)REDUCT_HANDLE_TO_NUMBER(handle);
-    }
-
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_ATOM(handle), "expected atom");
-    reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
-    return reduct_atom_as_int(reduct, atom);
-}
-
-/**
- * @brief Retrieve the number representation of the handle.
- *
- * Will retrieve number values stored within an atom referenced by the handle
- * if the handle is itself not a number.
+ * @brief Retrieve the number of the handle, throwing an error if it does not hold one.
  *
  * @param reduct Pointer to the Reduct structure.
  * @param handle The handle.
  * @return The number value.
  */
-static inline REDUCT_ALWAYS_INLINE double reduct_handle_as_number(struct reduct* reduct, reduct_handle_t handle)
+static inline REDUCT_ALWAYS_INLINE double reduct_handle_require_number(struct reduct* reduct, reduct_handle_t handle)
 {
     if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER(handle)))
     {
         return REDUCT_HANDLE_TO_NUMBER(handle);
     }
 
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_ATOM(handle), "expected atom");
-    reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
-    return reduct_atom_as_number(reduct, atom);
+    if (REDUCT_HANDLE_IS_STRING(handle))
+    {
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(handle);
+        REDUCT_ERROR_THROW_AT(reduct, handle, "expected a number, got '%.*s'", (int)string->length, string->chars);
+    }
+
+    REDUCT_ERROR_THROW_AT(reduct, handle, "expected a number, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
 /**
- * @brief In an optimized fashion, convert two handles into numbers for an arithmetic operation.
+ * @brief Retrieve the numbers of two handles, throwing an error if either does not hold one.
  *
  * @param reduct Pointer to the Reduct structure.
  * @param a The first handle.
  * @param b The second handle.
- * @param aNum Output for the numeric value of `a`.
- * @param bNum Output for the numeric value of `b`.
+ * @param aNum Where to store the value of `a`.
+ * @param bNum Where to store the value of `b`.
  */
-static inline REDUCT_ALWAYS_INLINE void reduct_handle_as_numbers(struct reduct* reduct, reduct_handle_t a,
+static inline REDUCT_ALWAYS_INLINE void reduct_handle_require_numbers(struct reduct* reduct, reduct_handle_t a,
     reduct_handle_t b, double* aNum, double* bNum)
 {
     if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER(a) && REDUCT_HANDLE_IS_NUMBER(b)))
@@ -840,32 +785,31 @@ static inline REDUCT_ALWAYS_INLINE void reduct_handle_as_numbers(struct reduct* 
         return;
     }
 
-    *aNum = reduct_handle_as_number(reduct, a);
-    *bNum = reduct_handle_as_number(reduct, b);
+    *aNum = reduct_handle_require_number(reduct, a);
+    *bNum = reduct_handle_require_number(reduct, b);
 }
 
 /**
- * @brief Retrieve the atom pointer of the handle.
- *
- * Will upgrade the handle to an item handle if it is a number.
+ * @brief Retrieve the string pointer of the handle.
  *
  * @param reduct Pointer to the Reduct structure.
  * @param handle The handle.
- * @return The atom pointer.
+ * @return The string pointer.
  */
-static inline REDUCT_ALWAYS_INLINE reduct_atom_t* reduct_handle_as_atom(struct reduct* reduct, reduct_handle_t handle)
+static inline REDUCT_ALWAYS_INLINE reduct_string_t* reduct_handle_as_string(struct reduct* reduct,
+    reduct_handle_t handle)
 {
     reduct_item_t* item = reduct_handle_as_item(reduct, handle);
-    REDUCT_ERROR_ASSERT(reduct, item->type == REDUCT_ITEM_TYPE_ATOM, "expected atom");
-    return &item->atom;
+    REDUCT_ERROR_ASSERT(reduct, item->type == REDUCT_ITEM_TYPE_STRING, "expected string");
+    return &item->string;
 }
 
 /**
  * @brief Check if two items are exactly equal string-wise or structurally.
  *
  * @param reduct Pointer to the Reduct structure.
- * @param a The first handle, will be upgraded.
- * @param b The second handle, will be upgraded.
+ * @param a The first handle.
+ * @param b The second handle.
  * @return `true` if the items are strictly equal, `false` otherwise.
  */
 REDUCT_API bool reduct_handle_is_equal(struct reduct* reduct, reduct_handle_t a, reduct_handle_t b);
@@ -883,20 +827,20 @@ REDUCT_API bool reduct_handle_is_equal(struct reduct* reduct, reduct_handle_t a,
 REDUCT_API int64_t reduct_handle_compare(struct reduct* reduct, reduct_handle_t a, reduct_handle_t b);
 
 /**
- * @brief Get the string pointer and length from an atom handle.
+ * @brief Get the string pointer and length from a string handle.
  *
  * @param reduct Pointer to the Reduct structure.
- * @param handle The handle to the atom.
+ * @param handle The handle to the string.
  * @param outStr Pointer to store the string pointer, not `NULL` terminated.
  * @param outLen Pointer to store the string length.
  */
-REDUCT_API void reduct_handle_atom_string(struct reduct* reduct, reduct_handle_t* handle, const char** outStr,
+REDUCT_API void reduct_handle_string_data(struct reduct* reduct, reduct_handle_t handle, const char** outStr,
     size_t* outLen);
 
 /**
- * @brief Get the element at the specified index from a list or atom handle.
+ * @brief Get the element at the specified index from a list or string handle.
  *
- * For lists, returns the nth element. For atoms, returns the nth character as a string handle.
+ * For lists, returns the nth element. For strings, returns the nth character as a string handle.
  *
  * @param reduct Pointer to the Reduct structure.
  * @param handle The handle.
@@ -906,7 +850,7 @@ REDUCT_API void reduct_handle_atom_string(struct reduct* reduct, reduct_handle_t
 REDUCT_API reduct_handle_t reduct_handle_nth(struct reduct* reduct, reduct_handle_t handle, size_t index);
 
 /**
- * @brief Get the length of a handle (list elements or atom characters).
+ * @brief Get the length of a handle (list elements or string characters).
  *
  * @param reduct Pointer to the Reduct structure.
  * @param handle The handle.
@@ -915,12 +859,12 @@ REDUCT_API reduct_handle_t reduct_handle_nth(struct reduct* reduct, reduct_handl
 REDUCT_API size_t reduct_handle_len(struct reduct* reduct, reduct_handle_t handle);
 
 /**
- * @brief Check if an atom handle is equal to a string.
+ * @brief Check if a string handle is equal to a string.
  *
  * @param reduct Pointer to the Reduct structure.
- * @param handle The atom handle.
+ * @param handle The string handle.
  * @param str The string to compare.
- * @return `true` if the atom is equal to the string, `false` otherwise.
+ * @return `true` if the string is equal to the string, `false` otherwise.
  */
 REDUCT_API bool reduct_handle_is_str(struct reduct* reduct, reduct_handle_t handle, const char* str);
 

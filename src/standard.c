@@ -1,5 +1,4 @@
 #include "reduct/list.h"
-#include <reduct/atom.h>
 #include <reduct/build.h>
 #include <reduct/char.h>
 #include <reduct/core.h>
@@ -11,8 +10,10 @@
 #include <reduct/handle.h>
 #include <reduct/item.h>
 #include <reduct/native.h>
+#include <reduct/number.h>
 #include <reduct/parse.h>
 #include <reduct/standard.h>
+#include <reduct/string.h>
 #include <reduct/stringify.h>
 #include <reduct/task.h>
 
@@ -35,7 +36,7 @@ REDUCT_API reduct_handle_t reduct_assert(reduct_t* reduct, reduct_handle_t state
     {
         const char* str;
         size_t len;
-        reduct_handle_atom_string(reduct, &msg, &str, &len);
+        reduct_handle_string_data(reduct, msg, &str, &len);
         REDUCT_ERROR_THROW(reduct, "%.*s", (int)len, str);
     }
 
@@ -48,7 +49,7 @@ REDUCT_API reduct_handle_t reduct_throw(reduct_t* reduct, reduct_handle_t msg)
 
     const char* str;
     size_t len;
-    reduct_handle_atom_string(reduct, &msg, &str, &len);
+    reduct_handle_string_data(reduct, msg, &str, &len);
     REDUCT_ERROR_THROW(reduct, "%.*s", (int)len, str);
 
     return REDUCT_HANDLE_NIL(reduct);
@@ -76,34 +77,203 @@ REDUCT_API reduct_handle_t reduct_try(reduct_t* reduct, reduct_handle_t callable
         return result;
     }
 
-    reduct_handle_t msg = REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_copy(reduct, error.message, strlen(error.message)));
+    reduct_handle_t msg =
+        REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, error.message, strlen(error.message)));
     return reduct_eval_call(reduct, catchFn, 1, &msg);
 }
 
+#define REDUCT_STANDARD_PARALLEL_MIN 128    ///< The minimum number of items before a list is processed in parallel.
+#define REDUCT_STANDARD_CHUNKS_PER_THREAD 4 ///< The number of chunks the work is split into, per thread.
+#define REDUCT_STANDARD_CHUNK_MIN 16        ///< The minimum number of items processed by a single task.
+
+/**
+ * @brief A task processing a contiguous range of a list.
+ *
+ * Rather than spawning one task per item, the work is split into a handful of chunks which each process a range of
+ * items. This keeps the number of tasks proportional to the number of threads instead of the length of the list.
+ *
+ * @struct reduct_standard_task_t
+ */
 typedef struct
 {
-    reduct_task_id_t id;
-    reduct_handle_t result;
-    reduct_handle_t callable;
-    reduct_handle_t arg;
-    reduct_error_t* error;
+    reduct_task_id_t id;      ///< The ID of the scheduled task, or `REDUCT_TASK_ID_INVALID` if run inline.
+    reduct_list_t* source;    ///< The list being processed.
+    reduct_handle_t callable; ///< The callable applied to each item.
+    reduct_handle_t* results; ///< Scratch buffer receiving the results, indexed by the item index.
+    size_t start;             ///< The index of the first item processed by this task.
+    size_t end;               ///< The index one past the last item processed by this task.
+    size_t count;             ///< The number of results written, see the worker of each operation for the meaning.
+    size_t match;             ///< The index of the first matching item, or `SIZE_MAX` if none matched.
+    reduct_error_t* error;    ///< The error of the first failing task.
+    _Atomic(bool)* failed;    ///< Whether a task has already reported an error.
 } reduct_standard_task_t;
 
-static void reduct_standard_worker(reduct_t* reduct, void* arg)
+/**
+ * @brief Report the error of a task.
+ *
+ * Only the first failing task of a batch is recorded, the comparison is atomic so that two tasks failing at the same
+ * time can not write to the error concurrently.
+ *
+ * @param task The task that failed.
+ * @param error The error raised by the task.
+ */
+static void reduct_standard_task_fail(reduct_standard_task_t* task, reduct_error_t* error)
+{
+    if (REDUCT_ERROR_SUCCESS(error))
+    {
+        return;
+    }
+
+    bool expected = false;
+    if (atomic_compare_exchange_strong_explicit(task->failed, &expected, true, memory_order_acq_rel,
+            memory_order_acquire))
+    {
+        *task->error = *error;
+    }
+}
+
+/**
+ * @brief Compute the number of items a single task should process.
+ *
+ * @param reduct Pointer to the Reduct structure.
+ * @param length The length of the list being processed.
+ * @return The number of items per task.
+ */
+static size_t reduct_standard_chunk_size(reduct_t* reduct, size_t length)
+{
+    size_t chunks = (size_t)reduct->global->threadCount * REDUCT_STANDARD_CHUNKS_PER_THREAD;
+    chunks = REDUCT_MIN(chunks, REDUCT_TASK_QUEUE_MAX);
+
+    size_t chunkSize = (length + chunks - 1) / chunks;
+
+    return REDUCT_MAX(chunkSize, REDUCT_STANDARD_CHUNK_MIN);
+}
+
+/**
+ * @brief Initialize a task.
+ *
+ * @param task The task to initialize.
+ * @param source The list being processed.
+ * @param callable The callable applied to each item.
+ * @param results Scratch buffer receiving the results, can be `NULL` if unused.
+ * @param start The index of the first item processed by the task.
+ * @param end The index one past the last item processed by the task.
+ * @param error The error to report a failure to.
+ * @param failed The flag tracking whether a task has already failed.
+ */
+static void reduct_standard_task_init(reduct_standard_task_t* task, reduct_list_t* source, reduct_handle_t callable,
+    reduct_handle_t* results, size_t start, size_t end, reduct_error_t* error, _Atomic(bool)* failed)
+{
+    task->source = source;
+    task->callable = callable;
+    task->results = results;
+    task->start = start;
+    task->end = end;
+    task->count = 0;
+    task->match = SIZE_MAX;
+    task->error = error;
+    task->failed = failed;
+}
+
+/**
+ * @brief Schedule a task, or run it inline if the task queue is full.
+ *
+ * @param reduct Pointer to the Reduct structure.
+ * @param task The task to run.
+ * @param func The worker function of the task.
+ */
+static void reduct_standard_task_dispatch(reduct_t* reduct, reduct_standard_task_t* task,
+    void (*func)(reduct_t* reduct, void* arg))
+{
+    if (!reduct_task_create(reduct, func, task, &task->id))
+    {
+        task->id = REDUCT_TASK_ID_INVALID;
+        func(reduct, task);
+    }
+}
+
+/**
+ * @brief Worker applying the callable to each item of a chunk and storing the results.
+ *
+ * @param reduct Pointer to the Reduct structure of the worker.
+ * @param arg Pointer to the `reduct_standard_task_t` to run.
+ */
+static void reduct_standard_map_worker(reduct_t* reduct, void* arg)
 {
     reduct_standard_task_t* task = (reduct_standard_task_t*)arg;
     reduct_error_t error = REDUCT_ERROR();
 
     REDUCT_ERROR_TRY(reduct, &error)
     {
-        task->result = reduct_eval_call(reduct, task->callable, 1, &task->arg);
-        REDUCT_HANDLE_RETAIN(reduct, task->result);
+        for (size_t i = task->start; i < task->end; i++)
+        {
+            reduct_handle_t item = task->source->handles[i];
+            reduct_handle_t result = reduct_eval_call(reduct, task->callable, 1, &item);
+
+            REDUCT_HANDLE_RETAIN(reduct, result);
+            task->results[i] = result;
+            task->count++;
+        }
     }
 
-    if (!REDUCT_ERROR_SUCCESS(&error) && REDUCT_ERROR_SUCCESS(task->error))
+    reduct_standard_task_fail(task, &error);
+}
+
+/**
+ * @brief Worker applying the callable to each item of a chunk and storing the items that satisfy it.
+ *
+ * The kept items of a chunk are written to the front of the chunk's range in the results buffer, `count` is the number
+ * of items kept.
+ *
+ * @param reduct Pointer to the Reduct structure of the worker.
+ * @param arg Pointer to the `reduct_standard_task_t` to run.
+ */
+static void reduct_standard_filter_worker(reduct_t* reduct, void* arg)
+{
+    reduct_standard_task_t* task = (reduct_standard_task_t*)arg;
+    reduct_error_t error = REDUCT_ERROR();
+
+    REDUCT_ERROR_TRY(reduct, &error)
     {
-        *task->error = error;
+        for (size_t i = task->start; i < task->end; i++)
+        {
+            reduct_handle_t item = task->source->handles[i];
+            if (REDUCT_HANDLE_IS_TRUTHY(reduct_eval_call(reduct, task->callable, 1, &item)))
+            {
+                task->results[task->start + task->count] = item;
+                task->count++;
+            }
+        }
     }
+
+    reduct_standard_task_fail(task, &error);
+}
+
+/**
+ * @brief Worker searching a chunk for the first item satisfying the callable.
+ *
+ * @param reduct Pointer to the Reduct structure of the worker.
+ * @param arg Pointer to the `reduct_standard_task_t` to run.
+ */
+static void reduct_standard_find_worker(reduct_t* reduct, void* arg)
+{
+    reduct_standard_task_t* task = (reduct_standard_task_t*)arg;
+    reduct_error_t error = REDUCT_ERROR();
+
+    REDUCT_ERROR_TRY(reduct, &error)
+    {
+        for (size_t i = task->start; i < task->end; i++)
+        {
+            reduct_handle_t item = task->source->handles[i];
+            if (REDUCT_HANDLE_IS_TRUTHY(reduct_eval_call(reduct, task->callable, 1, &item)))
+            {
+                task->match = i;
+                break;
+            }
+        }
+    }
+
+    reduct_standard_task_fail(task, &error);
 }
 
 REDUCT_API reduct_handle_t reduct_map(reduct_t* reduct, reduct_handle_t list, reduct_handle_t callable)
@@ -116,7 +286,7 @@ REDUCT_API reduct_handle_t reduct_map(reduct_t* reduct, reduct_handle_t list, re
 
     reduct_list_t* sourceList = REDUCT_HANDLE_TO_LIST(list);
 
-    if (sourceList->length < 128)
+    if (sourceList->length < REDUCT_STANDARD_PARALLEL_MIN)
     {
         reduct_list_t* mapped = reduct_list_new(reduct, sourceList->length);
         reduct_list_retain(reduct, mapped);
@@ -130,34 +300,53 @@ REDUCT_API reduct_handle_t reduct_map(reduct_t* reduct, reduct_handle_t list, re
         return REDUCT_HANDLE_FROM_LIST(mapped);
     }
 
+    size_t chunkSize = reduct_standard_chunk_size(reduct, sourceList->length);
+    size_t chunkCount = (sourceList->length + chunkSize - 1) / chunkSize;
+
     reduct_error_t error = REDUCT_ERROR();
+    _Atomic(bool) failed = false;
+
+    REDUCT_SCRATCH_GET(reduct, tasks, reduct_standard_task_t, chunkCount);
+    REDUCT_SCRATCH_GET(reduct, results, reduct_handle_t, sourceList->length);
 
     reduct_handle_t mapped = REDUCT_HANDLE_CREATE_LIST(reduct, sourceList->length);
     reduct_list_t* mappedList = REDUCT_HANDLE_TO_LIST(mapped);
     REDUCT_HANDLE_RETAIN(reduct, mapped);
-    REDUCT_SCRATCH_GET(reduct, tasks, reduct_standard_task_t, sourceList->length);
 
-    for (size_t i = 0; i < sourceList->length; i++)
+    for (size_t i = 0; i < chunkCount; i++)
     {
-        reduct_standard_task_t* task = &tasks[i];
-        task->error = &error;
-        task->callable = callable;
-        task->arg = sourceList->handles[i];
-        if (!reduct_task_create(reduct, reduct_standard_worker, task, &task->id))
+        size_t start = i * chunkSize;
+        size_t end = REDUCT_MIN(start + chunkSize, sourceList->length);
+
+        reduct_standard_task_init(&tasks[i], sourceList, callable, results, start, end, &error, &failed);
+        reduct_standard_task_dispatch(reduct, &tasks[i], reduct_standard_map_worker);
+    }
+
+    for (size_t i = 0; i < chunkCount; i++)
+    {
+        reduct_task_join(reduct, tasks[i].id);
+    }
+
+    if (REDUCT_ERROR_SUCCESS(&error))
+    {
+        for (size_t i = 0; i < sourceList->length; i++)
         {
-            task->id = REDUCT_TASK_ID_INVALID;
-            task->result = reduct_eval_call(reduct, callable, 1, &sourceList->handles[i]);
-            REDUCT_HANDLE_RETAIN(reduct, task->result);
+            mappedList->handles[i] = results[i];
+            REDUCT_HANDLE_RELEASE(reduct, results[i]);
+        }
+    }
+    else
+    {
+        for (size_t i = 0; i < chunkCount; i++)
+        {
+            for (size_t j = 0; j < tasks[i].count; j++)
+            {
+                REDUCT_HANDLE_RELEASE(reduct, results[tasks[i].start + j]);
+            }
         }
     }
 
-    for (size_t i = 0; i < sourceList->length; i++)
-    {
-        reduct_task_join(reduct, tasks[i].id);
-        mappedList->handles[i] = tasks[i].result;
-        REDUCT_HANDLE_RELEASE(reduct, tasks[i].result);
-    }
-
+    REDUCT_SCRATCH_PUT(reduct, results);
     REDUCT_SCRATCH_PUT(reduct, tasks);
     REDUCT_HANDLE_RELEASE(reduct, mapped);
 
@@ -178,7 +367,7 @@ REDUCT_API reduct_handle_t reduct_filter(reduct_t* reduct, reduct_handle_t list,
         REDUCT_HANDLE_GET_TYPE_STRING(callable));
 
     reduct_list_t* sourceList = REDUCT_HANDLE_TO_LIST(list);
-    if (sourceList->length < 128)
+    if (sourceList->length < REDUCT_STANDARD_PARALLEL_MIN)
     {
         REDUCT_SCRATCH_GET(reduct, buf, reduct_handle_t, sourceList->length);
         size_t count = 0;
@@ -198,56 +387,64 @@ REDUCT_API reduct_handle_t reduct_filter(reduct_t* reduct, reduct_handle_t list,
         return REDUCT_HANDLE_FROM_LIST(filtered);
     }
 
+    size_t chunkSize = reduct_standard_chunk_size(reduct, sourceList->length);
+    size_t chunkCount = (sourceList->length + chunkSize - 1) / chunkSize;
+
     reduct_error_t error = REDUCT_ERROR();
+    _Atomic(bool) failed = false;
 
-    REDUCT_SCRATCH_GET(reduct, tasks, reduct_standard_task_t, sourceList->length);
+    REDUCT_SCRATCH_GET(reduct, tasks, reduct_standard_task_t, chunkCount);
+    REDUCT_SCRATCH_GET(reduct, kept, reduct_handle_t, sourceList->length);
 
-    for (size_t i = 0; i < sourceList->length; i++)
+    for (size_t i = 0; i < chunkCount; i++)
     {
-        reduct_standard_task_t* task = &tasks[i];
-        task->error = &error;
-        task->callable = callable;
-        task->arg = sourceList->handles[i];
-        if (!reduct_task_create(reduct, reduct_standard_worker, task, &task->id))
-        {
-            task->id = REDUCT_TASK_ID_INVALID;
-            task->result = reduct_eval_call(reduct, callable, 1, &sourceList->handles[i]);
-            REDUCT_HANDLE_RETAIN(reduct, task->result);
-        }
+        size_t start = i * chunkSize;
+        size_t end = REDUCT_MIN(start + chunkSize, sourceList->length);
+
+        reduct_standard_task_init(&tasks[i], sourceList, callable, kept, start, end, &error, &failed);
+        reduct_standard_task_dispatch(reduct, &tasks[i], reduct_standard_filter_worker);
     }
 
-    for (size_t i = 0; i < sourceList->length; i++)
+    for (size_t i = 0; i < chunkCount; i++)
     {
         reduct_task_join(reduct, tasks[i].id);
     }
 
-    REDUCT_SCRATCH_GET(reduct, filteredHandles, reduct_handle_t, sourceList->length);
-    size_t filteredCount = 0;
-
-    for (size_t i = 0; i < sourceList->length; i++)
-    {
-        if (REDUCT_HANDLE_IS_TRUTHY(tasks[i].result))
-        {
-            filteredHandles[filteredCount++] = sourceList->handles[i];
-        }
-        REDUCT_HANDLE_RELEASE(reduct, tasks[i].result);
-    }
-
-    reduct_list_t* filtered = reduct_list_new_handles(reduct, filteredCount, filteredHandles);
-
-    REDUCT_SCRATCH_PUT(reduct, filteredHandles);
-    REDUCT_SCRATCH_PUT(reduct, tasks);
-
     if (!REDUCT_ERROR_SUCCESS(&error))
     {
+        REDUCT_SCRATCH_PUT(reduct, kept);
+        REDUCT_SCRATCH_PUT(reduct, tasks);
         REDUCT_ERROR_RETHROW(reduct, &error);
     }
+
+    size_t filteredCount = 0;
+
+    for (size_t i = 0; i < chunkCount; i++)
+    {
+        filteredCount += tasks[i].count;
+    }
+
+    size_t offset = 0;
+
+    for (size_t i = 0; i < chunkCount; i++)
+    {
+        if (tasks[i].count > 0)
+        {
+            memmove(&kept[offset], &kept[tasks[i].start], tasks[i].count * sizeof(reduct_handle_t));
+            offset += tasks[i].count;
+        }
+    }
+
+    reduct_list_t* filtered = reduct_list_new_handles(reduct, filteredCount, kept);
+
+    REDUCT_SCRATCH_PUT(reduct, kept);
+    REDUCT_SCRATCH_PUT(reduct, tasks);
 
     return REDUCT_HANDLE_FROM_LIST(filtered);
 }
 
-REDUCT_API reduct_handle_t reduct_reduce(reduct_t* reduct, reduct_handle_t list, reduct_handle_t initial,
-    reduct_handle_t callable)
+REDUCT_API reduct_handle_t reduct_reduce(reduct_t* reduct, reduct_handle_t list, bool hasInitial,
+    reduct_handle_t initial, reduct_handle_t callable)
 {
     assert(reduct != NULL);
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "reduce: expected list, got %s",
@@ -256,21 +453,28 @@ REDUCT_API reduct_handle_t reduct_reduce(reduct_t* reduct, reduct_handle_t list,
         REDUCT_HANDLE_GET_TYPE_STRING(callable));
 
     reduct_list_t* sourceList = REDUCT_HANDLE_TO_LIST(list);
+
+    size_t start = 0;
     reduct_handle_t accumulator = initial;
+
+    if (!hasInitial)
+    {
+        if (sourceList->length == 0)
+        {
+            return REDUCT_HANDLE_NIL(reduct);
+        }
+
+        accumulator = sourceList->handles[0];
+        start = 1;
+    }
 
     REDUCT_HANDLE_RETAIN(reduct, accumulator);
 
-    for (size_t i = 0; i < sourceList->length; i++)
+    for (size_t i = start; i < sourceList->length; i++)
     {
-        if (REDUCT_HANDLE_IS_NIL(accumulator))
-        {
-            accumulator = sourceList->handles[i];
-            REDUCT_HANDLE_RETAIN(reduct, accumulator);
-            continue;
-        }
-
         reduct_handle_t args[2] = {accumulator, sourceList->handles[i]};
         reduct_handle_t result = reduct_eval_call(reduct, callable, 2, args);
+
         REDUCT_HANDLE_RETAIN(reduct, result);
         REDUCT_HANDLE_RELEASE(reduct, accumulator);
 
@@ -278,11 +482,6 @@ REDUCT_API reduct_handle_t reduct_reduce(reduct_t* reduct, reduct_handle_t list,
     }
 
     REDUCT_HANDLE_RELEASE(reduct, accumulator);
-
-    if (REDUCT_HANDLE_IS_NIL(accumulator))
-    {
-        return REDUCT_HANDLE_NIL(reduct);
-    }
 
     return accumulator;
 }
@@ -432,43 +631,52 @@ REDUCT_API reduct_handle_t reduct_sort(reduct_t* reduct, reduct_handle_t list, r
     return REDUCT_HANDLE_FROM_LIST(resultList);
 }
 
-static inline uint64_t reduct_handle_normalize_index(reduct_t* reduct, reduct_handle_t index, size_t length)
+#define REDUCT_STANDARD_INDEX_MAX ((int64_t)UINT32_MAX)
+
+static inline bool reduct_handle_resolve_index(reduct_t* reduct, reduct_handle_t index, size_t length, size_t* outIndex)
 {
-    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NUMBER_SHAPED(index)))
+    double value = reduct_handle_require_number(reduct, index);
+
+    if (!(value >= -(double)REDUCT_STANDARD_INDEX_MAX) || !(value <= (double)REDUCT_STANDARD_INDEX_MAX))
     {
-        double d = reduct_handle_as_number(reduct, index);
-        if (REDUCT_LIKELY(d >= 0))
-        {
-            return (uint64_t)d;
-        }
-        int64_t n = (int64_t)d + (int64_t)length;
-        REDUCT_ERROR_ASSERT(reduct, n >= 0, "index out of range");
-        return (uint64_t)n;
+        return false;
     }
 
-    return (uint64_t)reduct_handle_as_int(reduct, index);
+    int64_t resolved = (int64_t)value;
+
+    if (resolved < 0)
+    {
+        resolved += (int64_t)length;
+    }
+
+    if (resolved < 0 || resolved > REDUCT_STANDARD_INDEX_MAX)
+    {
+        return false;
+    }
+
+    *outIndex = (size_t)resolved;
+
+    return true;
+}
+
+static inline size_t reduct_sequence_clamp_index(reduct_t* reduct, reduct_handle_t index, size_t length,
+    size_t fallback)
+{
+    size_t resolved = 0;
+
+    if (!reduct_handle_resolve_index(reduct, index, length, &resolved))
+    {
+        return fallback;
+    }
+
+    return REDUCT_MIN(resolved, length);
 }
 
 static inline void reduct_sequence_normalize_range(reduct_t* reduct, reduct_handle_t startHandle,
     reduct_handle_t endHandle, size_t length, size_t* outStart, size_t* outEnd)
 {
-    size_t start = reduct_handle_normalize_index(reduct, startHandle, length);
-    size_t end;
-
-    if (!REDUCT_HANDLE_IS_NIL(endHandle))
-    {
-        end = reduct_handle_normalize_index(reduct, endHandle, length);
-    }
-    else
-    {
-        end = length;
-    }
-
-    start = REDUCT_MAX(0, REDUCT_MIN(start, (size_t)length));
-    end = REDUCT_MAX(0, REDUCT_MIN(end, (size_t)length));
-
-    *outStart = (size_t)start;
-    *outEnd = (size_t)end;
+    *outStart = reduct_sequence_clamp_index(reduct, startHandle, length, 0);
+    *outEnd = REDUCT_HANDLE_IS_NIL(endHandle) ? length : reduct_sequence_clamp_index(reduct, endHandle, length, length);
 }
 
 REDUCT_API reduct_handle_t reduct_len(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
@@ -489,9 +697,9 @@ REDUCT_API reduct_handle_t reduct_range(struct reduct* reduct, reduct_handle_t s
 {
     assert(reduct != NULL);
 
-    int64_t startVal = reduct_handle_as_int(reduct, start);
-    int64_t endVal = reduct_handle_as_int(reduct, end);
-    int64_t stepVal = REDUCT_HANDLE_IS_NIL(step) ? 1 : reduct_handle_as_int(reduct, step);
+    int64_t startVal = (int64_t)reduct_handle_require_number(reduct, start);
+    int64_t endVal = (int64_t)reduct_handle_require_number(reduct, end);
+    int64_t stepVal = REDUCT_HANDLE_IS_NIL(step) ? 1 : (int64_t)reduct_handle_require_number(reduct, step);
 
     REDUCT_ERROR_ASSERT(reduct, stepVal != 0, "range: step must not be zero");
 
@@ -541,17 +749,12 @@ REDUCT_API reduct_handle_t reduct_concat(reduct_t* reduct, size_t argc, reduct_h
             resultIsList = true;
             continue;
         }
-        REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_ATOM_LIKE(argv[i]), "concat: expected list or atom, got %s",
+        REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_STRING(argv[i]), "concat: expected list or string, got %s",
             REDUCT_HANDLE_GET_TYPE_STRING(argv[i]));
     }
 
     if (resultIsList)
     {
-        if (argc == 0)
-        {
-            return REDUCT_HANDLE_NIL(reduct);
-        }
-
         if (argc == 2)
         {
             if (REDUCT_HANDLE_IS_LIST(argv[0]) && REDUCT_HANDLE_IS_LIST(argv[1]))
@@ -574,7 +777,7 @@ REDUCT_API reduct_handle_t reduct_concat(reduct_t* reduct, size_t argc, reduct_h
         size_t totalCount = 0;
         for (size_t i = 0; i < argc; i++)
         {
-            totalCount += reduct_handle_len(reduct, argv[i]);
+            totalCount += REDUCT_HANDLE_IS_LIST(argv[i]) ? REDUCT_HANDLE_TO_LIST(argv[i])->length : 1;
         }
 
         reduct_list_t* newList = reduct_list_new(reduct, totalCount);
@@ -596,6 +799,8 @@ REDUCT_API reduct_handle_t reduct_concat(reduct_t* reduct, size_t argc, reduct_h
             }
         }
 
+        assert(offset == totalCount);
+
         return REDUCT_HANDLE_FROM_LIST(newList);
     }
 
@@ -607,25 +812,25 @@ REDUCT_API reduct_handle_t reduct_concat(reduct_t* reduct, size_t argc, reduct_h
 
     if (totalLen == 0)
     {
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_new(reduct, 0));
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_new_quoted(reduct, 0));
     }
 
-    reduct_atom_t* first = reduct_handle_as_atom(reduct, argv[0]);
+    reduct_string_t* first = reduct_handle_as_string(reduct, argv[0]);
     if (totalLen == first->length)
     {
         return argv[0];
     }
 
-    reduct_atom_t* result = reduct_atom_superstr(reduct, first, totalLen);
-    char* dst = result->string + first->length;
+    reduct_string_t* result = reduct_string_superstr(reduct, first, totalLen);
+    char* dst = result->chars + first->length;
     for (size_t i = 1; i < argc; i++)
     {
-        reduct_atom_t* src = reduct_handle_as_atom(reduct, argv[i]);
-        memcpy(dst, src->string, src->length);
+        reduct_string_t* src = reduct_handle_as_string(reduct, argv[i]);
+        memcpy(dst, src->chars, src->length);
         dst += src->length;
     }
 
-    return REDUCT_HANDLE_FROM_ATOM(result);
+    return REDUCT_HANDLE_FROM_STRING(result);
 }
 
 REDUCT_API reduct_handle_t reduct_append(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
@@ -713,16 +918,16 @@ static inline reduct_handle_t reduct_sequence_edge(reduct_t* reduct, reduct_hand
         return list->handles[index];
     }
 
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = reduct_handle_as_atom(reduct, handle);
-        if (atom->length == 0)
+        reduct_string_t* string = reduct_handle_as_string(reduct, handle);
+        if (string->length == 0)
         {
             return REDUCT_HANDLE_NIL(reduct);
         }
 
-        size_t index = first ? 0 : atom->length - 1;
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_substr(reduct, atom, index, 1));
+        size_t index = first ? 0 : string->length - 1;
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_substr(reduct, string, index, 1));
     }
 
     return REDUCT_HANDLE_NIL(reduct);
@@ -731,16 +936,16 @@ static inline reduct_handle_t reduct_sequence_edge(reduct_t* reduct, reduct_hand
 REDUCT_API reduct_handle_t reduct_first(reduct_t* reduct, reduct_handle_t handle)
 {
     assert(reduct != NULL);
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_ATOM_LIKE(handle),
-        "first: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
+        "first: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
     return reduct_sequence_edge(reduct, handle, true);
 }
 
 REDUCT_API reduct_handle_t reduct_last(reduct_t* reduct, reduct_handle_t handle)
 {
     assert(reduct != NULL);
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_ATOM_LIKE(handle),
-        "last: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
+        "last: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
     return reduct_sequence_edge(reduct, handle, false);
 }
 
@@ -762,28 +967,28 @@ static inline reduct_handle_t reduct_sequence_trim(reduct_t* reduct, reduct_hand
     {
         return REDUCT_HANDLE_FROM_LIST(reduct_list_slice(reduct, &item->list, start, end));
     }
-    case REDUCT_ITEM_TYPE_ATOM:
+    case REDUCT_ITEM_TYPE_STRING:
     {
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_substr(reduct, &item->atom, start, end - start));
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_substr(reduct, &item->string, start, end - start));
     }
     default:
-        REDUCT_ERROR_THROW(reduct, "trim: expected list or atom, got %s", reduct_item_type_str(item));
+        REDUCT_ERROR_THROW(reduct, "trim: expected list or string, got %s", reduct_item_type_str(item));
     }
 }
 
 REDUCT_API reduct_handle_t reduct_rest(reduct_t* reduct, reduct_handle_t handle)
 {
     assert(reduct != NULL);
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_ATOM_LIKE(handle),
-        "rest: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
+        "rest: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
     return reduct_sequence_trim(reduct, handle, true);
 }
 
 REDUCT_API reduct_handle_t reduct_init(reduct_t* reduct, reduct_handle_t handle)
 {
     assert(reduct != NULL);
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_ATOM_LIKE(handle),
-        "init: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
+        "init: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
     return reduct_sequence_trim(reduct, handle, false);
 }
 
@@ -795,8 +1000,8 @@ REDUCT_API reduct_handle_t reduct_nth(reduct_t* reduct, reduct_handle_t handle, 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
-        size_t n = reduct_handle_normalize_index(reduct, index, list->length);
-        if (n >= list->length)
+        size_t n = 0;
+        if (!reduct_handle_resolve_index(reduct, index, list->length, &n) || n >= list->length)
         {
             return defaultVal;
         }
@@ -804,19 +1009,19 @@ REDUCT_API reduct_handle_t reduct_nth(reduct_t* reduct, reduct_handle_t handle, 
         return list->handles[n];
     }
 
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = reduct_handle_as_atom(reduct, handle);
-        size_t n = reduct_handle_normalize_index(reduct, index, atom->length);
-        if (n >= atom->length)
+        reduct_string_t* string = reduct_handle_as_string(reduct, handle);
+        size_t n = 0;
+        if (!reduct_handle_resolve_index(reduct, index, string->length, &n) || n >= string->length)
         {
             return defaultVal;
         }
 
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_substr(reduct, atom, n, 1));
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_substr(reduct, string, n, 1));
     }
 
-    REDUCT_ERROR_THROW(reduct, "nth: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_THROW(reduct, "nth: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
 REDUCT_API reduct_handle_t reduct_assoc(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t index,
@@ -827,7 +1032,12 @@ REDUCT_API reduct_handle_t reduct_assoc(reduct_t* reduct, reduct_handle_t handle
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
-        size_t n = reduct_handle_normalize_index(reduct, index, list->length);
+        size_t n = 0;
+
+        if (!reduct_handle_resolve_index(reduct, index, list->length, &n))
+        {
+            REDUCT_ERROR_THROW(reduct, "assoc: index is out of range");
+        }
 
         if (n >= list->length && REDUCT_HANDLE_IS_NIL(fillVal))
         {
@@ -850,58 +1060,70 @@ REDUCT_API reduct_handle_t reduct_assoc(reduct_t* reduct, reduct_handle_t handle
         return REDUCT_HANDLE_FROM_LIST(newList);
     }
 
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = reduct_handle_as_atom(reduct, handle);
-        size_t n = reduct_handle_normalize_index(reduct, index, atom->length);
+        reduct_string_t* string = reduct_handle_as_string(reduct, handle);
+        size_t n = 0;
 
-        if (n > atom->length && REDUCT_HANDLE_IS_NIL(fillVal))
+        if (!reduct_handle_resolve_index(reduct, index, string->length, &n))
         {
-            REDUCT_ERROR_THROW(reduct, "assoc: index %zu out of range for atom and no fill value provided", n);
+            REDUCT_ERROR_THROW(reduct, "assoc: index is out of range");
         }
 
-        reduct_atom_t* val = reduct_handle_as_atom(reduct, value);
-        reduct_atom_t* fill =
-            (n > atom->length && !REDUCT_HANDLE_IS_NIL(fillVal)) ? reduct_handle_as_atom(reduct, fillVal) : NULL;
+        if (n > string->length && REDUCT_HANDLE_IS_NIL(fillVal))
+        {
+            REDUCT_ERROR_THROW(reduct, "assoc: index %zu out of range for string and no fill value provided", n);
+        }
 
-        size_t prefixLen = REDUCT_MIN(atom->length, n);
-        size_t fillCount = (n > atom->length) ? n - atom->length : 0;
+        reduct_string_t* val = reduct_handle_as_string(reduct, value);
+        reduct_string_t* fill =
+            (n > string->length && !REDUCT_HANDLE_IS_NIL(fillVal)) ? reduct_handle_as_string(reduct, fillVal) : NULL;
+
+        size_t prefixLen = REDUCT_MIN(string->length, n);
+        size_t fillCount = (n > string->length) ? n - string->length : 0;
         size_t suffixStart = n + 1;
-        size_t suffixLen = (suffixStart < atom->length) ? atom->length - suffixStart : 0;
+        size_t suffixLen = (suffixStart < string->length) ? string->length - suffixStart : 0;
+        size_t fillLen = (fill != NULL) ? fill->length : 0;
 
-        size_t resultLen = prefixLen + val->length + suffixLen;
-        if (fillCount > 0 && fill)
+        if (fillLen == 0)
         {
-            resultLen += fillCount * fill->length;
+            fillCount = 0;
+        }
+        else
+        {
+            REDUCT_ERROR_ASSERT(reduct, fillCount <= (size_t)UINT32_MAX / fillLen,
+                "assoc: the resulting string would be too long");
         }
 
-        reduct_atom_t* result = reduct_atom_new(reduct, resultLen);
-        char* dst = result->string;
+        size_t resultLen = prefixLen + val->length + suffixLen + fillCount * fillLen;
+
+        reduct_string_t* result = reduct_string_new_quoted(reduct, resultLen);
+        char* dst = result->chars;
 
         if (prefixLen > 0)
         {
-            memcpy(dst, atom->string, prefixLen);
+            memcpy(dst, string->chars, prefixLen);
             dst += prefixLen;
         }
 
         for (size_t i = 0; i < fillCount && fill; i++)
         {
-            memcpy(dst, fill->string, fill->length);
+            memcpy(dst, fill->chars, fill->length);
             dst += fill->length;
         }
 
-        memcpy(dst, val->string, val->length);
+        memcpy(dst, val->chars, val->length);
         dst += val->length;
 
         if (suffixLen > 0)
         {
-            memcpy(dst, atom->string + suffixStart, suffixLen);
+            memcpy(dst, string->chars + suffixStart, suffixLen);
         }
 
-        return REDUCT_HANDLE_FROM_ATOM(result);
+        return REDUCT_HANDLE_FROM_STRING(result);
     }
 
-    REDUCT_ERROR_THROW(reduct, "assoc: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_THROW(reduct, "assoc: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
 REDUCT_API reduct_handle_t reduct_dissoc(struct reduct* reduct, reduct_handle_t handle, reduct_handle_t index)
@@ -911,8 +1133,8 @@ REDUCT_API reduct_handle_t reduct_dissoc(struct reduct* reduct, reduct_handle_t 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
-        size_t n = reduct_handle_normalize_index(reduct, index, list->length);
-        if (n >= list->length)
+        size_t n = 0;
+        if (!reduct_handle_resolve_index(reduct, index, list->length, &n) || n >= list->length)
         {
             return handle;
         }
@@ -929,32 +1151,32 @@ REDUCT_API reduct_handle_t reduct_dissoc(struct reduct* reduct, reduct_handle_t 
         return REDUCT_HANDLE_FROM_LIST(newList);
     }
 
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = reduct_handle_as_atom(reduct, handle);
-        size_t n = reduct_handle_normalize_index(reduct, index, atom->length);
-        if (n >= atom->length)
+        reduct_string_t* string = reduct_handle_as_string(reduct, handle);
+        size_t n = 0;
+        if (!reduct_handle_resolve_index(reduct, index, string->length, &n) || n >= string->length)
         {
             return handle;
         }
 
-        reduct_atom_t* result = reduct_atom_new(reduct, atom->length - 1);
-        char* dst = result->string;
+        reduct_string_t* result = reduct_string_new_quoted(reduct, string->length - 1);
+        char* dst = result->chars;
 
         if (n > 0)
         {
-            memcpy(dst, atom->string, n);
+            memcpy(dst, string->chars, n);
             dst += n;
         }
-        if (n + 1 < atom->length)
+        if (n + 1 < string->length)
         {
-            memcpy(dst, atom->string + n + 1, atom->length - n - 1);
+            memcpy(dst, string->chars + n + 1, string->length - n - 1);
         }
 
-        return REDUCT_HANDLE_FROM_ATOM(result);
+        return REDUCT_HANDLE_FROM_STRING(result);
     }
 
-    REDUCT_ERROR_THROW(reduct, "dissoc: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_THROW(reduct, "dissoc: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
 REDUCT_API reduct_handle_t reduct_update(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t index,
@@ -984,15 +1206,15 @@ REDUCT_API reduct_handle_t reduct_index_of(reduct_t* reduct, reduct_handle_t han
         return REDUCT_HANDLE_NIL(reduct);
     }
 
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
         const char* srcStr;
         size_t srcLen;
-        reduct_handle_atom_string(reduct, &handle, &srcStr, &srcLen);
+        reduct_handle_string_data(reduct, handle, &srcStr, &srcLen);
 
         const char* targetStr;
         size_t targetLen;
-        reduct_handle_atom_string(reduct, &target, &targetStr, &targetLen);
+        reduct_handle_string_data(reduct, target, &targetStr, &targetLen);
 
         if (targetLen == 0)
         {
@@ -1012,7 +1234,7 @@ REDUCT_API reduct_handle_t reduct_index_of(reduct_t* reduct, reduct_handle_t han
         return REDUCT_HANDLE_NIL(reduct);
     }
 
-    REDUCT_ERROR_THROW(reduct, "index-of: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_THROW(reduct, "index-of: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
 REDUCT_API reduct_handle_t reduct_reverse(reduct_t* reduct, reduct_handle_t handle)
@@ -1031,28 +1253,28 @@ REDUCT_API reduct_handle_t reduct_reverse(reduct_t* reduct, reduct_handle_t hand
         return REDUCT_HANDLE_FROM_LIST(newList);
     }
 
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = reduct_handle_as_atom(reduct, handle);
-        size_t len = atom->length;
+        reduct_string_t* string = reduct_handle_as_string(reduct, handle);
+        size_t len = string->length;
         if (len <= 1)
         {
             return handle;
         }
 
-        reduct_atom_t* result = reduct_atom_new(reduct, len);
-        const char* src = atom->string;
-        char* dst = result->string;
+        reduct_string_t* result = reduct_string_new_quoted(reduct, len);
+        const char* src = string->chars;
+        char* dst = result->chars;
 
         for (size_t i = 0; i < len; i++)
         {
             dst[i] = src[len - 1 - i];
         }
 
-        return REDUCT_HANDLE_FROM_ATOM(result);
+        return REDUCT_HANDLE_FROM_STRING(result);
     }
 
-    REDUCT_ERROR_THROW(reduct, "reverse: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_THROW(reduct, "reverse: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
 REDUCT_API reduct_handle_t reduct_slice(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t start,
@@ -1073,20 +1295,20 @@ REDUCT_API reduct_handle_t reduct_slice(reduct_t* reduct, reduct_handle_t handle
         return REDUCT_HANDLE_FROM_LIST(reduct_list_slice(reduct, list, startVal, endVal));
     }
 
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = reduct_handle_as_atom(reduct, handle);
+        reduct_string_t* string = reduct_handle_as_string(reduct, handle);
         size_t startVal;
         size_t endVal;
-        reduct_sequence_normalize_range(reduct, start, end, atom->length, &startVal, &endVal);
+        reduct_sequence_normalize_range(reduct, start, end, string->length, &startVal, &endVal);
         if (startVal >= endVal)
         {
             return REDUCT_HANDLE_NIL(reduct);
         }
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_substr(reduct, atom, startVal, endVal - startVal));
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_substr(reduct, string, startVal, endVal - startVal));
     }
 
-    REDUCT_ERROR_THROW(reduct, "slice: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_THROW(reduct, "slice: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
 static void reduct_flatten_impl(reduct_t* reduct, reduct_handle_t handle, int64_t depth, reduct_handle_t** buf,
@@ -1122,7 +1344,7 @@ REDUCT_API reduct_handle_t reduct_flatten(struct reduct* reduct, reduct_handle_t
     int64_t depthVal = -1;
     if (!REDUCT_HANDLE_IS_NIL(depth))
     {
-        depthVal = reduct_handle_as_int(reduct, depth);
+        depthVal = (int64_t)reduct_handle_require_number(reduct, depth);
     }
 
     if (depthVal == 0)
@@ -1168,21 +1390,21 @@ REDUCT_API reduct_handle_t reduct_replace(struct reduct* reduct, reduct_handle_t
         return REDUCT_HANDLE_FROM_LIST(result);
     }
 
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
         const char* oldStr;
         size_t oldLen;
-        reduct_handle_atom_string(reduct, &oldVal, &oldStr, &oldLen);
+        reduct_handle_string_data(reduct, oldVal, &oldStr, &oldLen);
 
         const char* newStr;
         size_t newLen;
-        reduct_handle_atom_string(reduct, &newVal, &newStr, &newLen);
+        reduct_handle_string_data(reduct, newVal, &newStr, &newLen);
 
         const char* str;
         size_t len;
-        reduct_handle_atom_string(reduct, &handle, &str, &len);
+        reduct_handle_string_data(reduct, handle, &str, &len);
 
-        if (oldLen == 0)
+        if (oldLen == 0 || oldLen > len)
         {
             return handle;
         }
@@ -1202,8 +1424,8 @@ REDUCT_API reduct_handle_t reduct_replace(struct reduct* reduct, reduct_handle_t
         }
 
         size_t resultLen = len - matchCount * oldLen + matchCount * newLen;
-        reduct_atom_t* result = reduct_atom_new(reduct, resultLen);
-        char* dst = result->string;
+        reduct_string_t* result = reduct_string_new_quoted(reduct, resultLen);
+        char* dst = result->chars;
 
         size_t lastPos = 0;
         for (size_t i = 0; i <= len - oldLen;)
@@ -1231,10 +1453,10 @@ REDUCT_API reduct_handle_t reduct_replace(struct reduct* reduct, reduct_handle_t
             memcpy(dst, str + lastPos, len - lastPos);
         }
 
-        return REDUCT_HANDLE_FROM_ATOM(result);
+        return REDUCT_HANDLE_FROM_STRING(result);
     }
 
-    REDUCT_ERROR_THROW(reduct, "replace: expected list or atom, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_THROW(reduct, "replace: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
 REDUCT_API reduct_handle_t reduct_unique(struct reduct* reduct, reduct_handle_t handle)
@@ -1281,11 +1503,12 @@ REDUCT_API reduct_handle_t reduct_chunk(struct reduct* reduct, reduct_handle_t h
         return handle;
     }
 
-    int64_t n = reduct_handle_as_int(reduct, size);
-    REDUCT_ERROR_ASSERT(reduct, n >= 0, "chunk: size must be non-negative, got %lld", n);
+    int64_t n = (int64_t)reduct_handle_require_number(reduct, size);
+    REDUCT_ERROR_ASSERT(reduct, n > 0, "chunk: size must be positive, got %lld", n);
 
     reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
-    size_t chunkSize = (size_t)n;
+
+    size_t chunkSize = (size_t)REDUCT_MIN((uint64_t)n, (uint64_t)UINT32_MAX);
     size_t chunkCount = (list->length + chunkSize - 1) / chunkSize;
 
     reduct_list_t* result = reduct_list_new(reduct, chunkCount);
@@ -1309,7 +1532,7 @@ REDUCT_API reduct_handle_t reduct_find(struct reduct* reduct, reduct_handle_t ha
 
     reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
 
-    if (list->length < 128)
+    if (list->length < REDUCT_STANDARD_PARALLEL_MIN)
     {
         for (size_t i = 0; i < list->length; i++)
         {
@@ -1324,25 +1547,24 @@ REDUCT_API reduct_handle_t reduct_find(struct reduct* reduct, reduct_handle_t ha
         return REDUCT_HANDLE_NIL(reduct);
     }
 
+    size_t chunkSize = reduct_standard_chunk_size(reduct, list->length);
+    size_t chunkCount = (list->length + chunkSize - 1) / chunkSize;
+
     reduct_error_t error = REDUCT_ERROR();
+    _Atomic(bool) failed = false;
 
-    REDUCT_SCRATCH_GET(reduct, tasks, reduct_standard_task_t, list->length);
+    REDUCT_SCRATCH_GET(reduct, tasks, reduct_standard_task_t, chunkCount);
 
-    for (size_t i = 0; i < list->length; i++)
+    for (size_t i = 0; i < chunkCount; i++)
     {
-        reduct_standard_task_t* task = &tasks[i];
-        task->error = &error;
-        task->callable = callable;
-        task->arg = list->handles[i];
-        if (!reduct_task_create(reduct, reduct_standard_worker, task, &task->id))
-        {
-            task->id = REDUCT_TASK_ID_INVALID;
-            task->result = reduct_eval_call(reduct, callable, 1, &list->handles[i]);
-            REDUCT_HANDLE_RETAIN(reduct, task->result);
-        }
+        size_t start = i * chunkSize;
+        size_t end = REDUCT_MIN(start + chunkSize, list->length);
+
+        reduct_standard_task_init(&tasks[i], list, callable, NULL, start, end, &error, &failed);
+        reduct_standard_task_dispatch(reduct, &tasks[i], reduct_standard_find_worker);
     }
 
-    for (size_t i = 0; i < list->length; i++)
+    for (size_t i = 0; i < chunkCount; i++)
     {
         reduct_task_join(reduct, tasks[i].id);
     }
@@ -1353,25 +1575,33 @@ REDUCT_API reduct_handle_t reduct_find(struct reduct* reduct, reduct_handle_t ha
         REDUCT_ERROR_RETHROW(reduct, &error);
     }
 
-    for (size_t i = 0; i < list->length; i++)
+    reduct_handle_t found = REDUCT_HANDLE_NIL(reduct);
+
+    for (size_t i = 0; i < chunkCount; i++)
     {
-        reduct_standard_task_t* task = &tasks[i];
-        if (REDUCT_HANDLE_IS_TRUTHY(task->result))
+        if (tasks[i].match != SIZE_MAX)
         {
-            REDUCT_SCRATCH_PUT(reduct, tasks);
-            return task->result;
+            found = list->handles[tasks[i].match];
+            break;
         }
     }
 
     REDUCT_SCRATCH_PUT(reduct, tasks);
-    return REDUCT_HANDLE_NIL(reduct);
+    return found;
+}
+
+static reduct_string_t* reduct_alist_key(reduct_t* reduct, reduct_handle_t key)
+{
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_STRING(key), "association list key must be a string, got %s",
+        REDUCT_HANDLE_GET_TYPE_STRING(key));
+
+    return reduct_string_ensure_interned(reduct, REDUCT_HANDLE_TO_STRING(key));
 }
 
 REDUCT_API reduct_handle_t reduct_list_find_entry(reduct_t* reduct, reduct_list_t* list, reduct_handle_t key)
 {
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_ATOM(key), "key must be an atom");
+    reduct_string_t* internedKey = reduct_alist_key(reduct, key);
 
-    reduct_atom_t* internedKey = reduct_atom_ensure_interned(reduct, REDUCT_HANDLE_TO_ATOM(key));
     for (size_t i = 0; i < list->length; i++)
     {
         if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_LIST(list->handles[i])))
@@ -1386,12 +1616,12 @@ REDUCT_API reduct_handle_t reduct_list_find_entry(reduct_t* reduct, reduct_list_
         }
 
         reduct_handle_t entryKey = entry->handles[0];
-        if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_ATOM(entryKey)))
+        if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_STRING(entryKey)))
         {
             continue;
         }
 
-        reduct_atom_t* entryKeyInterned = reduct_atom_ensure_interned(reduct, REDUCT_HANDLE_TO_ATOM(entryKey));
+        reduct_string_t* entryKeyInterned = reduct_string_ensure_interned(reduct, REDUCT_HANDLE_TO_STRING(entryKey));
         if (internedKey == entryKeyInterned)
         {
             return list->handles[i];
@@ -1403,41 +1633,22 @@ REDUCT_API reduct_handle_t reduct_list_find_entry(reduct_t* reduct, reduct_list_
 
 static inline reduct_list_t* reduct_find_pair(reduct_t* reduct, reduct_list_t* list, reduct_handle_t key)
 {
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_ATOM(key), "key must be an atom");
-
-    reduct_atom_t* internedKey = reduct_atom_ensure_interned(reduct, REDUCT_HANDLE_TO_ATOM(key));
-    for (size_t i = 0; i < list->length; i++)
+    reduct_handle_t entry = reduct_list_find_entry(reduct, list, key);
+    if (REDUCT_HANDLE_IS_NIL(entry))
     {
-        if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_LIST(list->handles[i])))
-        {
-            continue;
-        }
-
-        reduct_list_t* pair = REDUCT_HANDLE_TO_LIST(list->handles[i]);
-        if (REDUCT_UNLIKELY(pair->length < 2))
-        {
-            continue;
-        }
-
-        reduct_handle_t pairKey = pair->handles[0];
-        if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_ATOM(pairKey)))
-        {
-            continue;
-        }
-
-        reduct_atom_t* entryKeyInterned = reduct_atom_ensure_interned(reduct, REDUCT_HANDLE_TO_ATOM(pairKey));
-        if (internedKey == entryKeyInterned)
-        {
-            return pair;
-        }
+        return NULL;
     }
 
-    return NULL;
+    reduct_list_t* pair = REDUCT_HANDLE_TO_LIST(entry);
+
+    return pair->length >= 2 ? pair : NULL;
 }
 
 static reduct_handle_t reduct_alist_assoc(reduct_t* reduct, reduct_handle_t listHandle, reduct_handle_t key,
     reduct_handle_t val)
 {
+    reduct_string_t* internedKey = reduct_alist_key(reduct, key);
+
     if (!REDUCT_HANDLE_IS_LIST(listHandle))
     {
         reduct_list_t* pair = reduct_list_new(reduct, 2);
@@ -1449,7 +1660,6 @@ static reduct_handle_t reduct_alist_assoc(reduct_t* reduct, reduct_handle_t list
     }
 
     reduct_list_t* list = REDUCT_HANDLE_TO_LIST(listHandle);
-    reduct_atom_t* internedKey = reduct_atom_ensure_interned(reduct, REDUCT_HANDLE_TO_ATOM(key));
 
     for (uint32_t i = 0; i < list->length; i++)
     {
@@ -1458,12 +1668,12 @@ static reduct_handle_t reduct_alist_assoc(reduct_t* reduct, reduct_handle_t list
             continue;
         }
         reduct_list_t* pair = REDUCT_HANDLE_TO_LIST(list->handles[i]);
-        if (pair->length < 1 || !REDUCT_HANDLE_IS_ATOM(pair->handles[0]))
+        if (pair->length < 1 || !REDUCT_HANDLE_IS_STRING(pair->handles[0]))
         {
             continue;
         }
 
-        if (reduct_atom_ensure_interned(reduct, REDUCT_HANDLE_TO_ATOM(pair->handles[0])) == internedKey)
+        if (reduct_string_ensure_interned(reduct, REDUCT_HANDLE_TO_STRING(pair->handles[0])) == internedKey)
         {
             if (pair->length >= 2 && pair->handles[1]._value == val._value)
             {
@@ -1602,7 +1812,7 @@ REDUCT_API reduct_handle_t reduct_dissoc_in(reduct_t* reduct, reduct_handle_t li
 
     if (REDUCT_HANDLE_IS_NIL(rest))
     {
-        reduct_atom_t* internedKey = reduct_atom_ensure_interned(reduct, REDUCT_HANDLE_TO_ATOM(key));
+        reduct_string_t* internedKey = reduct_alist_key(reduct, key);
         for (uint32_t i = 0; i < l->length; i++)
         {
             if (!REDUCT_HANDLE_IS_LIST(l->handles[i]))
@@ -1610,12 +1820,12 @@ REDUCT_API reduct_handle_t reduct_dissoc_in(reduct_t* reduct, reduct_handle_t li
                 continue;
             }
             reduct_list_t* pair = REDUCT_HANDLE_TO_LIST(l->handles[i]);
-            if (pair->length < 1 || !REDUCT_HANDLE_IS_ATOM(pair->handles[0]))
+            if (pair->length < 1 || !REDUCT_HANDLE_IS_STRING(pair->handles[0]))
             {
                 continue;
             }
 
-            if (reduct_atom_ensure_interned(reduct, REDUCT_HANDLE_TO_ATOM(pair->handles[0])) == internedKey)
+            if (reduct_string_ensure_interned(reduct, REDUCT_HANDLE_TO_STRING(pair->handles[0])) == internedKey)
             {
                 reduct_list_t* newList = reduct_list_new(reduct, l->length - 1);
                 if (i > 0)
@@ -1776,7 +1986,7 @@ REDUCT_API reduct_handle_t reduct_explode(reduct_t* reduct, size_t argc, reduct_
     {
         const char* str;
         size_t len;
-        reduct_handle_atom_string(reduct, &argv[i], &str, &len);
+        reduct_handle_string_data(reduct, argv[i], &str, &len);
         for (size_t j = 0; j < len; j++)
         {
             list->handles[offset++] = REDUCT_HANDLE_FROM_NUMBER((double)(int64_t)(unsigned char)str[j]);
@@ -1801,8 +2011,8 @@ REDUCT_API reduct_handle_t reduct_implode(reduct_t* reduct, size_t argc, reduct_
         totalLen += REDUCT_HANDLE_TO_LIST(argv[i])->length;
     }
 
-    reduct_atom_t* result = reduct_atom_new(reduct, totalLen);
-    char* dest = result->string;
+    reduct_string_t* result = reduct_string_new_quoted(reduct, totalLen);
+    char* dest = result->chars;
 
     for (size_t i = 0; i < argc; i++)
     {
@@ -1814,18 +2024,18 @@ REDUCT_API reduct_handle_t reduct_implode(reduct_t* reduct, size_t argc, reduct_
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(argv[i]);
         for (size_t j = 0; j < list->length; j++)
         {
-            *dest++ = (char)(uint8_t)reduct_handle_as_int(reduct, list->handles[j]);
+            *dest++ = (char)(uint8_t)(int64_t)reduct_handle_require_number(reduct, list->handles[j]);
         }
     }
 
-    return REDUCT_HANDLE_FROM_ATOM(result);
+    return REDUCT_HANDLE_FROM_STRING(result);
 }
 
 REDUCT_API reduct_handle_t reduct_repeat(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t count)
 {
     assert(reduct != NULL);
 
-    int64_t n = reduct_handle_as_int(reduct, count);
+    int64_t n = (int64_t)reduct_handle_require_number(reduct, count);
     REDUCT_ERROR_ASSERT(reduct, n >= 0, "repeat: count must be non-negative, got %lld", n);
 
     size_t len = (size_t)n;
@@ -1843,8 +2053,8 @@ static inline reduct_handle_t reduct_sequence_check_edge(reduct_t* reduct, reduc
 {
     assert(reduct != NULL);
 
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_ATOM_LIKE(handle),
-        "%s: expected list or atom, got %s", name, REDUCT_HANDLE_GET_TYPE_STRING(handle));
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
+        "%s: expected list or string, got %s", name, REDUCT_HANDLE_GET_TYPE_STRING(handle));
 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
@@ -1860,8 +2070,8 @@ static inline reduct_handle_t reduct_sequence_check_edge(reduct_t* reduct, reduc
 
     const char *srcStr, *tgtStr;
     size_t srcLen, tgtLen;
-    reduct_handle_atom_string(reduct, &handle, &srcStr, &srcLen);
-    reduct_handle_atom_string(reduct, &target, &tgtStr, &tgtLen);
+    reduct_handle_string_data(reduct, handle, &srcStr, &srcLen);
+    reduct_handle_string_data(reduct, target, &tgtStr, &tgtLen);
 
     if (tgtLen > srcLen)
     {
@@ -1891,12 +2101,12 @@ REDUCT_API reduct_handle_t reduct_join(reduct_t* reduct, reduct_handle_t listHan
     reduct_list_t* list = REDUCT_HANDLE_TO_LIST(listHandle);
     if (list->length == 0)
     {
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_new(reduct, 0));
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_new_quoted(reduct, 0));
     }
 
     const char* sepStr;
     size_t sepLen;
-    reduct_handle_atom_string(reduct, &sepHandle, &sepStr, &sepLen);
+    reduct_handle_string_data(reduct, sepHandle, &sepStr, &sepLen);
 
     size_t totalLen = 0;
     for (size_t i = 0; i < list->length; i++)
@@ -1908,14 +2118,14 @@ REDUCT_API reduct_handle_t reduct_join(reduct_t* reduct, reduct_handle_t listHan
         }
     }
 
-    reduct_atom_t* result = reduct_atom_new(reduct, totalLen);
-    char* dst = result->string;
+    reduct_string_t* result = reduct_string_new_quoted(reduct, totalLen);
+    char* dst = result->chars;
 
     for (size_t i = 0; i < list->length; i++)
     {
         const char* srcStr;
         size_t srcLen;
-        reduct_handle_atom_string(reduct, &list->handles[i], &srcStr, &srcLen);
+        reduct_handle_string_data(reduct, list->handles[i], &srcStr, &srcLen);
 
         if (srcLen > 0)
         {
@@ -1930,7 +2140,7 @@ REDUCT_API reduct_handle_t reduct_join(reduct_t* reduct, reduct_handle_t listHan
         }
     }
 
-    return REDUCT_HANDLE_FROM_ATOM(result);
+    return REDUCT_HANDLE_FROM_STRING(result);
 }
 
 REDUCT_API reduct_handle_t reduct_split(reduct_t* reduct, reduct_handle_t srcHandle, reduct_handle_t sepHandle)
@@ -1940,8 +2150,8 @@ REDUCT_API reduct_handle_t reduct_split(reduct_t* reduct, reduct_handle_t srcHan
     const char *srcStr, *sepStr;
     size_t srcLen, sepLen;
 
-    reduct_handle_atom_string(reduct, &srcHandle, &srcStr, &srcLen);
-    reduct_handle_atom_string(reduct, &sepHandle, &sepStr, &sepLen);
+    reduct_handle_string_data(reduct, srcHandle, &srcStr, &srcLen);
+    reduct_handle_string_data(reduct, sepHandle, &sepStr, &sepLen);
 
     if (sepLen == 0)
     {
@@ -1949,8 +2159,18 @@ REDUCT_API reduct_handle_t reduct_split(reduct_t* reduct, reduct_handle_t srcHan
         for (size_t i = 0; i < srcLen; i++)
         {
             resultList->handles[i] =
-                REDUCT_HANDLE_FROM_ATOM(reduct_atom_substr(reduct, REDUCT_HANDLE_TO_ATOM(srcHandle), i, 1));
+                REDUCT_HANDLE_FROM_STRING(reduct_string_substr(reduct, REDUCT_HANDLE_TO_STRING(srcHandle), i, 1));
         }
+
+        return REDUCT_HANDLE_FROM_LIST(resultList);
+    }
+
+    // A separator that is longer than the source can never match, the whole source is the only part.
+    if (sepLen > srcLen)
+    {
+        reduct_list_t* resultList = reduct_list_new(reduct, 1);
+        resultList->handles[0] =
+            REDUCT_HANDLE_FROM_STRING(reduct_string_substr(reduct, REDUCT_HANDLE_TO_STRING(srcHandle), 0, srcLen));
 
         return REDUCT_HANDLE_FROM_LIST(resultList);
     }
@@ -1969,8 +2189,8 @@ REDUCT_API reduct_handle_t reduct_split(reduct_t* reduct, reduct_handle_t srcHan
                 capacity *= 2;
                 REDUCT_SCRATCH_GROW(reduct, parts, reduct_handle_t, capacity);
             }
-            parts[count++] = REDUCT_HANDLE_FROM_ATOM(
-                reduct_atom_substr(reduct, REDUCT_HANDLE_TO_ATOM(srcHandle), lastPos, i - lastPos));
+            parts[count++] = REDUCT_HANDLE_FROM_STRING(
+                reduct_string_substr(reduct, REDUCT_HANDLE_TO_STRING(srcHandle), lastPos, i - lastPos));
             i += sepLen - 1;
             lastPos = i + 1;
         }
@@ -1980,8 +2200,8 @@ REDUCT_API reduct_handle_t reduct_split(reduct_t* reduct, reduct_handle_t srcHan
     {
         REDUCT_SCRATCH_GROW(reduct, parts, reduct_handle_t, count + 1);
     }
-    parts[count++] = REDUCT_HANDLE_FROM_ATOM(
-        reduct_atom_substr(reduct, REDUCT_HANDLE_TO_ATOM(srcHandle), lastPos, srcLen - lastPos));
+    parts[count++] = REDUCT_HANDLE_FROM_STRING(
+        reduct_string_substr(reduct, REDUCT_HANDLE_TO_STRING(srcHandle), lastPos, srcLen - lastPos));
 
     reduct_list_t* resultList = reduct_list_new_handles(reduct, count, parts);
     REDUCT_SCRATCH_PUT(reduct, parts);
@@ -1993,21 +2213,21 @@ static inline reduct_handle_t reduct_string_transform(reduct_t* reduct, reduct_h
 {
     const char* srcStr;
     size_t srcLen;
-    reduct_handle_atom_string(reduct, &srcHandle, &srcStr, &srcLen);
+    reduct_handle_string_data(reduct, srcHandle, &srcStr, &srcLen);
 
     if (srcLen == 0)
     {
         return srcHandle;
     }
 
-    reduct_atom_t* result = reduct_atom_new(reduct, srcLen);
-    char* dst = result->string;
+    reduct_string_t* result = reduct_string_new_quoted(reduct, srcLen);
+    char* dst = result->chars;
     for (size_t i = 0; i < srcLen; i++)
     {
         dst[i] = upper ? REDUCT_CHAR_TO_UPPER(srcStr[i]) : REDUCT_CHAR_TO_LOWER(srcStr[i]);
     }
 
-    return REDUCT_HANDLE_FROM_ATOM(result);
+    return REDUCT_HANDLE_FROM_STRING(result);
 }
 
 REDUCT_API reduct_handle_t reduct_upper(reduct_t* reduct, reduct_handle_t srcHandle)
@@ -2028,7 +2248,7 @@ REDUCT_API reduct_handle_t reduct_trim(reduct_t* reduct, reduct_handle_t srcHand
 
     const char* srcStr;
     size_t srcLen;
-    reduct_handle_atom_string(reduct, &srcHandle, &srcStr, &srcLen);
+    reduct_handle_string_data(reduct, srcHandle, &srcStr, &srcLen);
 
     if (srcLen == 0)
     {
@@ -2043,7 +2263,7 @@ REDUCT_API reduct_handle_t reduct_trim(reduct_t* reduct, reduct_handle_t srcHand
 
     if (start == srcLen)
     {
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_new(reduct, 0));
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_new_quoted(reduct, 0));
     }
 
     size_t end = srcLen - 1;
@@ -2052,8 +2272,8 @@ REDUCT_API reduct_handle_t reduct_trim(reduct_t* reduct, reduct_handle_t srcHand
         end--;
     }
 
-    return REDUCT_HANDLE_FROM_ATOM(
-        reduct_atom_substr(reduct, REDUCT_HANDLE_TO_ATOM(srcHandle), start, end - start + 1));
+    return REDUCT_HANDLE_FROM_STRING(
+        reduct_string_substr(reduct, REDUCT_HANDLE_TO_STRING(srcHandle), start, end - start + 1));
 }
 
 #define REDUCT_INTROSPECTION_LOOP(_predicate) \
@@ -2078,8 +2298,8 @@ REDUCT_API reduct_handle_t reduct_trim(reduct_t* reduct, reduct_handle_t srcHand
         REDUCT_INTROSPECTION_LOOP(_predicate_macro(argv[i])); \
     }
 
-REDUCT_INTROSPECTION_IMPL(reduct_is_atom, REDUCT_HANDLE_IS_ATOM_LIKE)
-REDUCT_INTROSPECTION_IMPL(reduct_is_number, REDUCT_HANDLE_IS_NUMBER_SHAPED)
+REDUCT_INTROSPECTION_IMPL(reduct_is_string, REDUCT_HANDLE_IS_STRING)
+REDUCT_INTROSPECTION_IMPL(reduct_is_number, REDUCT_HANDLE_IS_NUMBER)
 REDUCT_INTROSPECTION_IMPL(reduct_is_lambda, REDUCT_HANDLE_IS_LAMBDA)
 REDUCT_INTROSPECTION_IMPL(reduct_is_list, REDUCT_HANDLE_IS_LIST)
 
@@ -2093,8 +2313,18 @@ REDUCT_API reduct_handle_t reduct_is_callable(reduct_t* reduct, size_t argc, red
     REDUCT_INTROSPECTION_LOOP(REDUCT_HANDLE_IS_CALLABLE(reduct, argv[i]));
 }
 
-#define REDUCT_PREDICATE_IS_EMPTY(_h) (reduct_handle_as_item(reduct, _h)->length == 0)
-REDUCT_INTROSPECTION_IMPL(reduct_is_empty, REDUCT_PREDICATE_IS_EMPTY)
+static inline bool reduct_sequence_is_empty(reduct_t* reduct, reduct_handle_t handle)
+{
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
+        "empty?: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+
+    return REDUCT_HANDLE_IS_EMPTY(handle);
+}
+
+REDUCT_API reduct_handle_t reduct_is_empty(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+{
+    REDUCT_INTROSPECTION_LOOP(reduct_sequence_is_empty(reduct, argv[i]));
+}
 
 REDUCT_INTROSPECTION_IMPL(reduct_is_nil, REDUCT_HANDLE_IS_NIL)
 
@@ -2104,7 +2334,7 @@ REDUCT_API reduct_handle_t reduct_run(struct reduct* reduct, reduct_handle_t han
 
     const char* str;
     size_t len;
-    reduct_handle_atom_string(reduct, &handle, &str, &len);
+    reduct_handle_string_data(reduct, handle, &str, &len);
 
     reduct_handle_t ast = reduct_parse(reduct, str, len, "<run>");
     return reduct_eval(reduct, ast);
@@ -2116,7 +2346,7 @@ REDUCT_API reduct_handle_t reduct_read_file(struct reduct* reduct, reduct_handle
     char pathBuf[REDUCT_PATH_MAX];
     const char* pathStr;
     size_t pathLen;
-    reduct_handle_atom_string(reduct, &path, &pathStr, &pathLen);
+    reduct_handle_string_data(reduct, path, &pathStr, &pathLen);
     reduct_module_resolve_path(reduct, pathStr, pathLen, pathBuf, REDUCT_PATH_MAX, false);
 
     FILE* file = fopen(pathBuf, "rb");
@@ -2125,25 +2355,29 @@ REDUCT_API reduct_handle_t reduct_read_file(struct reduct* reduct, reduct_handle
         REDUCT_ERROR_THROW(reduct, "could not open %s", pathBuf);
     }
 
-    fseek(file, 0, SEEK_END);
-    long size = ftell(file);
-    fseek(file, 0, SEEK_SET);
-
-    reduct_atom_t* atom = reduct_atom_new(reduct, (size_t)size);
-    if (atom->string == NULL)
+    long size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    if (size < 0 || fseek(file, 0, SEEK_SET) != 0)
     {
         fclose(file);
-        REDUCT_ERROR_INTERNAL(reduct, "out of memory");
+        REDUCT_ERROR_THROW(reduct, "could not determine the size of %s", pathBuf);
     }
 
-    if (fread(atom->string, 1, (size_t)size, file) != (size_t)size)
+    if ((size_t)size > UINT32_MAX)
+    {
+        fclose(file);
+        REDUCT_ERROR_THROW(reduct, "%s is too large to read", pathBuf);
+    }
+
+    reduct_string_t* string = reduct_string_new_quoted(reduct, (size_t)size);
+
+    if (fread(string->chars, 1, (size_t)size, file) != (size_t)size)
     {
         fclose(file);
         REDUCT_ERROR_THROW(reduct, "could not read %s", pathBuf);
     }
 
     fclose(file);
-    return REDUCT_HANDLE_FROM_ATOM(atom);
+    return REDUCT_HANDLE_FROM_STRING(string);
 }
 
 REDUCT_API reduct_handle_t reduct_write_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
@@ -2154,12 +2388,12 @@ REDUCT_API reduct_handle_t reduct_write_file(struct reduct* reduct, reduct_handl
     char pathBuf[REDUCT_PATH_MAX];
     const char* pathStr;
     size_t pathLen;
-    reduct_handle_atom_string(reduct, &path, &pathStr, &pathLen);
+    reduct_handle_string_data(reduct, path, &pathStr, &pathLen);
     reduct_module_resolve_path(reduct, pathStr, pathLen, pathBuf, REDUCT_PATH_MAX, false);
 
     const char* contentStr;
     size_t contentLen;
-    reduct_handle_atom_string(reduct, &content, &contentStr, &contentLen);
+    reduct_handle_string_data(reduct, content, &contentStr, &contentLen);
 
     FILE* file = fopen(pathBuf, "wb");
     REDUCT_ERROR_ASSERT(reduct, file != NULL, "could not open %s for writing", pathBuf);
@@ -2185,7 +2419,7 @@ REDUCT_API reduct_handle_t reduct_read_char(struct reduct* reduct)
     }
 
     char ch = (char)c;
-    return REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_copy(reduct, &ch, 1));
+    return REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, &ch, 1));
 }
 
 REDUCT_API reduct_handle_t reduct_read_line(struct reduct* reduct)
@@ -2212,7 +2446,7 @@ REDUCT_API reduct_handle_t reduct_read_line(struct reduct* reduct)
         buffer[length++] = (char)c;
     }
 
-    reduct_handle_t result = REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_copy(reduct, buffer, length));
+    reduct_handle_t result = REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, buffer, length));
 
     REDUCT_SCRATCH_PUT(reduct, buffer);
 
@@ -2228,13 +2462,16 @@ REDUCT_API reduct_handle_t reduct_print(reduct_t* reduct, size_t argc, reduct_ha
     {
         if (REDUCT_HANDLE_IS_NUMBER(argv[i]))
         {
-            fprintf(stdout, "%g", REDUCT_HANDLE_TO_NUMBER(argv[i]));
+            char text[REDUCT_NUMBER_MAX_LENGTH + 1];
+            reduct_number_format(text, sizeof(text), REDUCT_HANDLE_TO_NUMBER(argv[i]));
+            fputs(text, stdout);
         }
-        else if (REDUCT_HANDLE_IS_ATOM(argv[i]) && REDUCT_HANDLE_TO_ATOM(argv[i])->flags & REDUCT_ATOM_FLAG_QUOTED)
+        else if (REDUCT_HANDLE_IS_STRING(argv[i]) &&
+            REDUCT_HANDLE_TO_STRING(argv[i])->flags & REDUCT_STRING_FLAG_QUOTED)
         {
             const char* str;
             size_t len;
-            reduct_handle_atom_string(reduct, &argv[i], &str, &len);
+            reduct_handle_string_data(reduct, argv[i], &str, &len);
             fwrite(str, 1, len, stdout);
         }
         else
@@ -2269,9 +2506,9 @@ REDUCT_API reduct_handle_t reduct_ord(struct reduct* reduct, reduct_handle_t han
 
     const char* str;
     size_t len;
-    reduct_handle_atom_string(reduct, &handle, &str, &len);
+    reduct_handle_string_data(reduct, handle, &str, &len);
 
-    REDUCT_ERROR_ASSERT(reduct, len > 0, "ord: expected a non-empty atom");
+    REDUCT_ERROR_ASSERT(reduct, len > 0, "ord: expected a non-empty string");
 
     return REDUCT_HANDLE_FROM_NUMBER((double)(int64_t)(uint8_t)str[0]);
 }
@@ -2280,11 +2517,19 @@ REDUCT_API reduct_handle_t reduct_chr(struct reduct* reduct, reduct_handle_t han
 {
     assert(reduct != NULL);
 
-    int64_t val = reduct_handle_as_int(reduct, handle);
+    int64_t val = (int64_t)reduct_handle_require_number(reduct, handle);
     REDUCT_ERROR_ASSERT(reduct, val >= 0 && val <= 255, "chr: expected integer 0-255, got %lld", (long long)val);
 
     char c = (char)(uint8_t)val;
-    return REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_copy(reduct, &c, 1));
+    return REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, &c, 1));
+}
+
+static void reduct_format_append(reduct_t* reduct, char** buffer, size_t* length, const char* str, size_t len)
+{
+    REDUCT_SCRATCH_GROW(reduct, *buffer, char, *length + len);
+
+    memcpy(*buffer + *length, str, len);
+    *length += len;
 }
 
 REDUCT_API reduct_handle_t reduct_format(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
@@ -2293,158 +2538,137 @@ REDUCT_API reduct_handle_t reduct_format(reduct_t* reduct, size_t argc, reduct_h
 
     if (argc == 0)
     {
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_new(reduct, 0));
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_new_quoted(reduct, 0));
     }
 
     const char* fmtStr;
     size_t fmtLen;
-    reduct_handle_atom_string(reduct, &argv[0], &fmtStr, &fmtLen);
+    reduct_handle_string_data(reduct, argv[0], &fmtStr, &fmtLen);
 
-    size_t totalLen = 0;
+    REDUCT_SCRATCH_GET(reduct, buffer, char, REDUCT_SCRATCH_INITIAL);
+    size_t length = 0;
     size_t argIndex = 1;
 
     for (size_t i = 0; i < fmtLen; i++)
     {
-        if (fmtStr[i] == '{')
+        if (fmtStr[i] == '{' && i + 1 < fmtLen && fmtStr[i + 1] == '{')
         {
-            if (i + 1 < fmtLen && fmtStr[i + 1] == '{')
+            reduct_format_append(reduct, &buffer, &length, "{", 1);
+            i++;
+            continue;
+        }
+
+        if (fmtStr[i] == '}')
+        {
+            if (i + 1 >= fmtLen || fmtStr[i + 1] != '}')
             {
-                totalLen++;
-                i++;
-                continue;
+                REDUCT_ERROR_THROW(reduct, "format: unmatched '}'");
             }
 
-            size_t j = i + 1;
-            int64_t explicitIndex = -1;
-            if (j < fmtLen && fmtStr[j] >= '0' && fmtStr[j] <= '9')
-            {
-                explicitIndex = 0;
-                while (j < fmtLen && fmtStr[j] >= '0' && fmtStr[j] <= '9')
-                {
-                    explicitIndex = explicitIndex * 10 + (fmtStr[j] - '0');
-                    j++;
-                }
-            }
+            reduct_format_append(reduct, &buffer, &length, "}", 1);
+            i++;
+            continue;
+        }
 
-            if (j < fmtLen && fmtStr[j] == '}')
-            {
-                size_t idx = (explicitIndex != -1) ? (size_t)explicitIndex + 1 : argIndex++;
-                if (idx >= argc)
-                {
-                    REDUCT_ERROR_THROW(reduct, "format: argument index out of range");
-                }
+        if (fmtStr[i] != '{')
+        {
+            reduct_format_append(reduct, &buffer, &length, &fmtStr[i], 1);
+            continue;
+        }
 
-                if (REDUCT_HANDLE_IS_ATOM_LIKE(argv[idx]))
-                {
-                    const char* str;
-                    size_t len;
-                    reduct_handle_atom_string(reduct, &argv[idx], &str, &len);
-                    totalLen += len;
-                }
-                else
-                {
-                    totalLen += reduct_stringify(reduct, argv[idx], NULL, 0);
-                }
+        size_t j = i + 1;
+        size_t explicitIndex = 0;
+        bool hasExplicitIndex = false;
 
-                i = j;
-                continue;
-            }
+        while (j < fmtLen && fmtStr[j] >= '0' && fmtStr[j] <= '9')
+        {
+            size_t digit = (size_t)(fmtStr[j] - '0');
 
+            explicitIndex = explicitIndex > (SIZE_MAX - digit) / 10 ? SIZE_MAX : explicitIndex * 10 + digit;
+
+            hasExplicitIndex = true;
+            j++;
+        }
+
+        if (j >= fmtLen || fmtStr[j] != '}')
+        {
             REDUCT_ERROR_THROW(reduct, "format: invalid format specifier");
         }
-        else if (fmtStr[i] == '}')
+
+        size_t index;
+
+        if (hasExplicitIndex)
         {
-            if (i + 1 < fmtLen && fmtStr[i + 1] == '}')
+            if (explicitIndex >= argc)
             {
-                totalLen++;
-                i++;
-                continue;
+                REDUCT_ERROR_THROW(reduct, "format: argument index out of range");
             }
 
-            REDUCT_ERROR_THROW(reduct, "format: unmatched '}'");
+            index = explicitIndex + 1;
         }
-        totalLen++;
+        else
+        {
+            index = argIndex++;
+        }
+
+        if (index >= argc)
+        {
+            REDUCT_ERROR_THROW(reduct, "format: argument index out of range");
+        }
+
+        if (REDUCT_HANDLE_IS_STRING(argv[index]))
+        {
+            const char* str;
+            size_t len;
+            reduct_handle_string_data(reduct, argv[index], &str, &len);
+            reduct_format_append(reduct, &buffer, &length, str, len);
+        }
+        else
+        {
+            size_t needed = reduct_stringify(reduct, argv[index], NULL, 0);
+
+            REDUCT_SCRATCH_GROW(reduct, buffer, char, length + needed + 1);
+            reduct_stringify(reduct, argv[index], buffer + length, needed + 1);
+            length += needed;
+        }
+
+        i = j;
     }
 
-    reduct_atom_t* resultAtom = reduct_atom_new(reduct, totalLen);
-    char* buffer = resultAtom->string;
+    reduct_string_t* resultString = reduct_string_new_quoted(reduct, length);
 
-    size_t currentPos = 0;
-    argIndex = 1;
-
-    for (size_t i = 0; i < fmtLen; i++)
+    if (length > 0)
     {
-        if (fmtStr[i] == '{')
-        {
-            if (i + 1 < fmtLen && fmtStr[i + 1] == '{')
-            {
-                buffer[currentPos++] = '{';
-                i++;
-                continue;
-            }
-
-            size_t j = i + 1;
-            int64_t explicitIndex = -1;
-            if (j < fmtLen && fmtStr[j] >= '0' && fmtStr[j] <= '9')
-            {
-                explicitIndex = 0;
-                while (j < fmtLen && fmtStr[j] >= '0' && fmtStr[j] <= '9')
-                {
-                    explicitIndex = explicitIndex * 10 + (fmtStr[j] - '0');
-                    j++;
-                }
-            }
-
-            if (j < fmtLen && fmtStr[j] == '}')
-            {
-                size_t idx = (explicitIndex != -1) ? (size_t)explicitIndex + 1 : argIndex++;
-                if (REDUCT_HANDLE_IS_ATOM_LIKE(argv[idx]))
-                {
-                    const char* str;
-                    size_t len;
-                    reduct_handle_atom_string(reduct, &argv[idx], &str, &len);
-                    memcpy(buffer + currentPos, str, len);
-                    currentPos += len;
-                }
-                else
-                {
-                    currentPos += reduct_stringify(reduct, argv[idx], buffer + currentPos, totalLen - currentPos + 1);
-                }
-                i = j;
-                continue;
-            }
-        }
-        else if (fmtStr[i] == '}')
-        {
-            if (i + 1 < fmtLen && fmtStr[i + 1] == '}')
-            {
-                buffer[currentPos++] = '}';
-                i++;
-                continue;
-            }
-        }
-        buffer[currentPos++] = fmtStr[i];
+        memcpy(resultString->chars, buffer, length);
     }
 
-    return REDUCT_HANDLE_FROM_ATOM(resultAtom);
+    REDUCT_SCRATCH_PUT(reduct, buffer);
+
+    return REDUCT_HANDLE_FROM_STRING(resultString);
 }
 
 REDUCT_API reduct_handle_t reduct_now(reduct_t* reduct)
 {
+    assert(reduct != NULL);
     REDUCT_UNUSED(reduct);
 
-    assert(reduct != NULL);
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
 
-    return REDUCT_HANDLE_FROM_NUMBER((double)time(NULL));
+    return REDUCT_HANDLE_FROM_NUMBER((double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0);
 }
 
 REDUCT_API reduct_handle_t reduct_uptime(reduct_t* reduct)
 {
-    REDUCT_UNUSED(reduct);
-
     assert(reduct != NULL);
 
-    return REDUCT_HANDLE_FROM_NUMBER((double)clock());
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+
+    const struct timespec* start = &reduct->global->startTime;
+
+    return REDUCT_HANDLE_FROM_NUMBER(
+        (double)(now.tv_sec - start->tv_sec) * 1000.0 + (double)(now.tv_nsec - start->tv_nsec) / 1000000.0);
 }
 
 REDUCT_API reduct_handle_t reduct_env(struct reduct* reduct)
@@ -2452,26 +2676,36 @@ REDUCT_API reduct_handle_t reduct_env(struct reduct* reduct)
     assert(reduct != NULL);
 
     extern char** environ;
+
     size_t count = 0;
-    while (environ[count] != NULL)
+    for (size_t i = 0; environ[i] != NULL; i++)
     {
-        count++;
+        if (strchr(environ[i], '=') != NULL)
+        {
+            count++;
+        }
     }
 
     reduct_list_t* list = reduct_list_new(reduct, count);
-    for (size_t i = 0; i < count; i++)
+    size_t offset = 0;
+
+    for (size_t i = 0; environ[i] != NULL; i++)
     {
         char* env = environ[i];
         char* eq = strchr(env, '=');
-        if (eq != NULL)
+        if (eq == NULL)
         {
-            reduct_list_t* pair = reduct_list_new(reduct, 2);
-            pair->handles[0] = REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_copy(reduct, env, (size_t)(eq - env)));
-            pair->handles[1] = REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_copy(reduct, eq + 1, strlen(eq + 1)));
-
-            list->handles[i] = REDUCT_HANDLE_FROM_LIST(pair);
+            continue;
         }
+
+        reduct_list_t* pair = reduct_list_new(reduct, 2);
+        pair->handles[0] = REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, env, (size_t)(eq - env)));
+        pair->handles[1] = REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, eq + 1, strlen(eq + 1)));
+
+        list->handles[offset++] = REDUCT_HANDLE_FROM_LIST(pair);
     }
+
+    assert(offset == count);
 
     return REDUCT_HANDLE_FROM_LIST(list);
 }
@@ -2488,8 +2722,8 @@ REDUCT_API reduct_handle_t reduct_args(struct reduct* reduct)
     reduct_list_t* list = reduct_list_new(reduct, reduct->global->argc);
     for (int i = 0; i < reduct->global->argc; i++)
     {
-        list->handles[i] = REDUCT_HANDLE_FROM_ATOM(
-            reduct_atom_new_copy(reduct, reduct->global->argv[i], strlen(reduct->global->argv[i])));
+        list->handles[i] = REDUCT_HANDLE_FROM_STRING(
+            reduct_string_new_buffer_quoted(reduct, reduct->global->argv[i], strlen(reduct->global->argv[i])));
     }
 
     return REDUCT_HANDLE_FROM_LIST(list);
@@ -2506,8 +2740,8 @@ REDUCT_API reduct_handle_t reduct_args(struct reduct* reduct)
         reduct_handle_t current = argv[0]; \
         for (size_t i = 1; i < argc; i++) \
         { \
-            double cv = reduct_handle_as_number(reduct, current); \
-            double av = reduct_handle_as_number(reduct, argv[i]); \
+            double cv = reduct_handle_require_number(reduct, current); \
+            double av = reduct_handle_require_number(reduct, argv[i]); \
             current = REDUCT_HANDLE_FROM_NUMBER(cv _op av ? cv : av); \
         } \
         return current; \
@@ -2521,9 +2755,9 @@ REDUCT_API reduct_handle_t reduct_clamp(reduct_t* reduct, reduct_handle_t val, r
 {
     assert(reduct != NULL);
 
-    double cv = reduct_handle_as_number(reduct, val);
-    double mn = reduct_handle_as_number(reduct, minVal);
-    double mx = reduct_handle_as_number(reduct, maxVal);
+    double cv = reduct_handle_require_number(reduct, val);
+    double mn = reduct_handle_require_number(reduct, minVal);
+    double mx = reduct_handle_require_number(reduct, maxVal);
     if (cv < mn)
     {
         cv = mn;
@@ -2540,7 +2774,7 @@ REDUCT_API reduct_handle_t reduct_clamp(reduct_t* reduct, reduct_handle_t val, r
     REDUCT_API reduct_handle_t _name(reduct_t* reduct, reduct_handle_t val) \
     { \
         assert(reduct != NULL); \
-        double f = reduct_handle_as_number(reduct, val); \
+        double f = reduct_handle_require_number(reduct, val); \
         return REDUCT_HANDLE_FROM_NUMBER((double)_floatFunc(f)); \
     }
 
@@ -2553,7 +2787,7 @@ REDUCT_MATH_UNARY_IMPL(reduct_sqrt, sqrt, sqrt)
     REDUCT_API reduct_handle_t _name(struct reduct* reduct, reduct_handle_t val) \
     { \
         assert(reduct != NULL); \
-        double f = reduct_handle_as_number(reduct, val); \
+        double f = reduct_handle_require_number(reduct, val); \
         return REDUCT_HANDLE_FROM_NUMBER((double)(int64_t)_float_func(f)); \
     }
 
@@ -2565,8 +2799,8 @@ REDUCT_API reduct_handle_t reduct_pow(reduct_t* reduct, reduct_handle_t base, re
 {
     assert(reduct != NULL);
 
-    double bv = reduct_handle_as_number(reduct, base);
-    double ev = reduct_handle_as_number(reduct, exp);
+    double bv = reduct_handle_require_number(reduct, base);
+    double ev = reduct_handle_require_number(reduct, exp);
     return REDUCT_HANDLE_FROM_NUMBER(pow(bv, ev));
 }
 
@@ -2574,13 +2808,13 @@ REDUCT_API reduct_handle_t reduct_log(struct reduct* reduct, reduct_handle_t val
 {
     assert(reduct != NULL);
 
-    double vv = reduct_handle_as_number(reduct, val);
+    double vv = reduct_handle_require_number(reduct, val);
     if (REDUCT_HANDLE_IS_NIL(base))
     {
         return REDUCT_HANDLE_FROM_NUMBER(log(vv));
     }
 
-    double bv = reduct_handle_as_number(reduct, base);
+    double bv = reduct_handle_require_number(reduct, base);
     return REDUCT_HANDLE_FROM_NUMBER(log(vv) / log(bv));
 }
 
@@ -2588,7 +2822,7 @@ REDUCT_API reduct_handle_t reduct_log(struct reduct* reduct, reduct_handle_t val
     REDUCT_API reduct_handle_t _name(struct reduct* reduct, reduct_handle_t val) \
     { \
         assert(reduct != NULL); \
-        double f = reduct_handle_as_number(reduct, val); \
+        double f = reduct_handle_require_number(reduct, val); \
         return REDUCT_HANDLE_FROM_NUMBER((double)_func(f)); \
     }
 
@@ -2608,8 +2842,8 @@ REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_atanh, atanh)
 REDUCT_API reduct_handle_t reduct_atan2(struct reduct* reduct, reduct_handle_t y, reduct_handle_t x)
 {
     assert(reduct != NULL);
-    double yf = reduct_handle_as_number(reduct, y);
-    double xf = reduct_handle_as_number(reduct, x);
+    double yf = reduct_handle_require_number(reduct, y);
+    double xf = reduct_handle_require_number(reduct, x);
     return REDUCT_HANDLE_FROM_NUMBER((double)atan2(yf, xf));
 }
 
@@ -2617,8 +2851,8 @@ REDUCT_API reduct_handle_t reduct_rand(struct reduct* reduct, reduct_handle_t mi
 {
     assert(reduct != NULL);
 
-    double mn = reduct_handle_as_number(reduct, minVal);
-    double mx = reduct_handle_as_number(reduct, maxVal);
+    double mn = reduct_handle_require_number(reduct, minVal);
+    double mx = reduct_handle_require_number(reduct, maxVal);
     double r = (double)rand() / (double)RAND_MAX;
     return REDUCT_HANDLE_FROM_NUMBER(mn + r * (mx - mn));
 }
@@ -2626,7 +2860,7 @@ REDUCT_API reduct_handle_t reduct_rand(struct reduct* reduct, reduct_handle_t mi
 REDUCT_API reduct_handle_t reduct_seed(struct reduct* reduct, reduct_handle_t val)
 {
     assert(reduct != NULL);
-    int64_t i = reduct_handle_as_int(reduct, val);
+    int64_t i = (int64_t)reduct_handle_require_number(reduct, val);
     srand((unsigned int)i);
     return REDUCT_HANDLE_NIL(reduct);
 }
@@ -2697,7 +2931,7 @@ REDUCT_STDLIB_WRAPPER_2(try, reduct_try)
 REDUCT_STDLIB_WRAPPER_2(map, reduct_map)
 REDUCT_STDLIB_WRAPPER_2(filter, reduct_filter)
 REDUCT_STDLIB_WRAPPER_2(apply, reduct_apply)
-REDUCT_STDLIB_WRAPPER_V1(is_atom, reduct_is_atom)
+REDUCT_STDLIB_WRAPPER_V1(is_string, reduct_is_string)
 REDUCT_STDLIB_WRAPPER_V1(is_number, reduct_is_number)
 REDUCT_STDLIB_WRAPPER_V1(is_lambda, reduct_is_lambda)
 REDUCT_STDLIB_WRAPPER_V1(is_native, reduct_is_native)
@@ -2746,7 +2980,7 @@ REDUCT_STDLIB_WRAPPER_V1(exact_neq, reduct_exact_not_equal_impl)
 reduct_handle_t reduct_stdlib_reduce(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     REDUCT_ERROR_ASSERT(reduct, argc >= 2 && argc <= 3, "reduce: expected 2 to 3 argument(s), got %zu", (size_t)argc);
-    return reduct_reduce(reduct, argv[0], argc == 3 ? argv[1] : REDUCT_HANDLE_NIL(reduct),
+    return reduct_reduce(reduct, argv[0], argc == 3, argc == 3 ? argv[1] : REDUCT_HANDLE_NIL(reduct),
         argc == 3 ? argv[2] : argv[1]);
 }
 
@@ -2813,9 +3047,39 @@ REDUCT_STDLIB_WRAPPER_1(trim, reduct_trim)
 
 reduct_handle_t reduct_stdlib_number_impl(reduct_t* reduct, reduct_handle_t arg)
 {
-    return REDUCT_HANDLE_FROM_NUMBER(reduct_handle_as_number(reduct, arg));
+    if (REDUCT_HANDLE_IS_NUMBER(arg))
+    {
+        return arg;
+    }
+
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_STRING(arg), "expected a number or a string, got %s",
+        REDUCT_HANDLE_GET_TYPE_STRING(arg));
+
+    reduct_string_t* string = REDUCT_HANDLE_TO_STRING(arg);
+    double value = 0.0;
+    REDUCT_ERROR_ASSERT(reduct, reduct_number_parse(string->chars, string->length, &value),
+        "string is not a number, got '%.*s'", (int)string->length, string->chars);
+
+    return REDUCT_HANDLE_FROM_NUMBER(value);
 }
 REDUCT_STDLIB_WRAPPER_1(number, reduct_stdlib_number_impl)
+
+reduct_handle_t reduct_stdlib_string_impl(reduct_t* reduct, reduct_handle_t arg)
+{
+    if (REDUCT_HANDLE_IS_STRING(arg))
+    {
+        return arg;
+    }
+
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_NUMBER(arg), "expected a number or a string, got %s",
+        REDUCT_HANDLE_GET_TYPE_STRING(arg));
+
+    char text[REDUCT_NUMBER_MAX_LENGTH + 1];
+    reduct_number_format(text, sizeof(text), REDUCT_HANDLE_TO_NUMBER(arg));
+
+    return REDUCT_HANDLE_CREATE_STRING(reduct, text);
+}
+REDUCT_STDLIB_WRAPPER_1(string, reduct_stdlib_string_impl)
 
 REDUCT_STDLIB_WRAPPER_1(eval, reduct_eval)
 
@@ -2823,7 +3087,7 @@ reduct_handle_t reduct_stdlib_parse_impl(reduct_t* reduct, reduct_handle_t arg)
 {
     const char* str;
     size_t len;
-    reduct_handle_atom_string(reduct, &arg, &str, &len);
+    reduct_handle_string_data(reduct, arg, &str, &len);
     return reduct_parse(reduct, str, len, "<parse>");
 }
 REDUCT_STDLIB_WRAPPER_1(parse, reduct_stdlib_parse_impl)
@@ -2964,7 +3228,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     if (sets & REDUCT_STDLIB_INTROSPECTION)
     {
         static reduct_native_t natives[] = {
-            {"atom?", reduct_stdlib_is_atom, NULL},
+            {"string?", reduct_stdlib_is_string, NULL},
             {"number?", reduct_stdlib_is_number, NULL},
             {"lambda?", reduct_stdlib_is_lambda, NULL},
             {"native?", reduct_stdlib_is_native, NULL},
@@ -2981,6 +3245,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     {
         static reduct_native_t natives[] = {
             {"number", reduct_stdlib_number, NULL},
+            {"string", reduct_stdlib_string, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }

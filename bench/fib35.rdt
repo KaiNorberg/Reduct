@@ -5,4 +5,4 @@
     )
 ))
 
-(concat "Fibonacci of 35 is: " (fib 35) "\n")
+(format "Fibonacci of 35 is: {}" (fib 35))

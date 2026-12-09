@@ -12,7 +12,7 @@
 
 struct reduct;
 struct reduct_item;
-struct reduct_atom;
+struct reduct_string;
 
 /**
  * @file function.h

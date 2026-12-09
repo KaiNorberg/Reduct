@@ -4,6 +4,8 @@
 #include <reduct/defs.h>
 #include <reduct/item.h>
 
+#include <stdbool.h>
+
 struct reduct;
 
 /**
@@ -42,8 +44,8 @@ REDUCT_API reduct_handle_t reduct_try(struct reduct* reduct, reduct_handle_t cal
 
 REDUCT_API reduct_handle_t reduct_map(struct reduct* reduct, reduct_handle_t list, reduct_handle_t callable);
 REDUCT_API reduct_handle_t reduct_filter(struct reduct* reduct, reduct_handle_t list, reduct_handle_t callable);
-REDUCT_API reduct_handle_t reduct_reduce(struct reduct* reduct, reduct_handle_t list, reduct_handle_t initial,
-    reduct_handle_t callable);
+REDUCT_API reduct_handle_t reduct_reduce(struct reduct* reduct, reduct_handle_t list, bool hasInitial,
+    reduct_handle_t initial, reduct_handle_t callable);
 REDUCT_API reduct_handle_t reduct_apply(struct reduct* reduct, reduct_handle_t list, reduct_handle_t callable);
 REDUCT_API reduct_handle_t reduct_any(struct reduct* reduct, reduct_handle_t list, reduct_handle_t callable);
 REDUCT_API reduct_handle_t reduct_all(struct reduct* reduct, reduct_handle_t list, reduct_handle_t callable);
@@ -99,7 +101,7 @@ REDUCT_API reduct_handle_t reduct_upper(struct reduct* reduct, reduct_handle_t s
 REDUCT_API reduct_handle_t reduct_lower(struct reduct* reduct, reduct_handle_t srcHandle);
 REDUCT_API reduct_handle_t reduct_trim(struct reduct* reduct, reduct_handle_t srcHandle);
 
-REDUCT_API reduct_handle_t reduct_is_atom(struct reduct* reduct, size_t argc, reduct_handle_t* argv);
+REDUCT_API reduct_handle_t reduct_is_string(struct reduct* reduct, size_t argc, reduct_handle_t* argv);
 REDUCT_API reduct_handle_t reduct_is_number(struct reduct* reduct, size_t argc, reduct_handle_t* argv);
 REDUCT_API reduct_handle_t reduct_is_lambda(struct reduct* reduct, size_t argc, reduct_handle_t* argv);
 REDUCT_API reduct_handle_t reduct_is_native(struct reduct* reduct, size_t argc, reduct_handle_t* argv);

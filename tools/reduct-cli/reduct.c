@@ -238,7 +238,7 @@ int main(int argc, char **argv)
         }
 
         reduct_stringify(reduct, eval, buffer, sizeof(buffer));
-        printf("%s", buffer);
+        printf("%s\n", buffer);
         goto cleanup;
     }
 

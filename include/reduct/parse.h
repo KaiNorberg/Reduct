@@ -9,6 +9,8 @@
  * @brief Parser.
  * @defgroup parse Parse
  *
+ * @todo The parser probably needs to be redone at some point, infix and dot syntax handling is a bit of a mess.
+ * 
  * @{
  */
 

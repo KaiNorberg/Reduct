@@ -1,5 +1,6 @@
 #include "reduct/arena.h"
 #include <reduct/core.h>
+#include <reduct/error.h>
 #include <reduct/gc.h>
 #include <reduct/handle.h>
 #include <reduct/item.h>
@@ -10,6 +11,8 @@
 REDUCT_API reduct_list_t* reduct_list_new(reduct_t* reduct, size_t length)
 {
     assert(reduct != NULL);
+
+    REDUCT_ERROR_ASSERT(reduct, length <= UINT32_MAX, "list is too long, the maximum length is %u", UINT32_MAX);
 
     reduct_item_t* item = reduct_item_new(reduct);
     item->type = REDUCT_ITEM_TYPE_LIST;

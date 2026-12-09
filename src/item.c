@@ -1,11 +1,11 @@
 #include "reduct/sync.h"
-#include <reduct/atom.h>
 #include <reduct/closure.h>
 #include <reduct/core.h>
 #include <reduct/defs.h>
 #include <reduct/function.h>
 #include <reduct/gc.h>
 #include <reduct/item.h>
+#include <reduct/string.h>
 #include <threads.h>
 
 REDUCT_API void reduct_item_global_init(reduct_item_global_t* global)
@@ -148,18 +148,18 @@ REDUCT_API void reduct_item_deinit(reduct_t* reduct, reduct_item_t* item)
 {
     switch (item->type)
     {
-    case REDUCT_ITEM_TYPE_ATOM:
+    case REDUCT_ITEM_TYPE_STRING:
     {
-        reduct_atom_t* atom = &item->atom;
+        reduct_string_t* string = &item->string;
 
-        reduct_rwmutex_write_lock(&reduct->global->atom.mutex);
-        if (reduct->global->atom.map != NULL && atom->index != REDUCT_ATOM_INDEX_NONE)
+        reduct_rwmutex_write_lock(&reduct->global->string.mutex);
+        if (reduct->global->string.map != NULL && string->index != REDUCT_STRING_INDEX_NONE)
         {
-            reduct->global->atom.map[atom->index] = REDUCT_ATOM_TOMBSTONE;
-            reduct->global->atom.tombstones++;
-            reduct->global->atom.size--;
+            reduct->global->string.map[string->index] = REDUCT_STRING_TOMBSTONE;
+            reduct->global->string.tombstones++;
+            reduct->global->string.size--;
         }
-        reduct_rwmutex_write_unlock(&reduct->global->atom.mutex);
+        reduct_rwmutex_write_unlock(&reduct->global->string.mutex);
     }
     break;
     case REDUCT_ITEM_TYPE_ARENA:
@@ -243,7 +243,7 @@ REDUCT_API void reduct_item_deinit(reduct_t* reduct, reduct_item_t* item)
     reduct_item_init(item);
 
 #ifndef NDEBUG
-    memset(&item->atom, 0xFE, sizeof(reduct_item_t) - offsetof(reduct_item_t, atom));
+    memset(&item->string, 0xFE, sizeof(reduct_item_t) - offsetof(reduct_item_t, string));
 #endif
 }
 
@@ -270,12 +270,8 @@ REDUCT_API const char* reduct_item_type_str(reduct_item_t* item)
     {
     case REDUCT_ITEM_TYPE_NONE:
         return "none";
-    case REDUCT_ITEM_TYPE_ATOM:
-        if (reduct_atom_is_number(&item->atom))
-        {
-            return "number";
-        }
-        return "atom";
+    case REDUCT_ITEM_TYPE_STRING:
+        return "string";
     case REDUCT_ITEM_TYPE_ARENA:
         return "arena";
     case REDUCT_ITEM_TYPE_LIST:
@@ -319,11 +315,11 @@ static inline void reduct_item_mark_list(reduct_list_t* list)
     }
 }
 
-static inline void reduct_item_mark_atom(reduct_atom_t* atom)
+static inline void reduct_item_mark_string(reduct_string_t* string)
 {
-    if (atom->flags & REDUCT_ATOM_FLAG_LARGE && atom->arena != NULL)
+    if (string->flags & REDUCT_STRING_FLAG_LARGE && string->arena != NULL)
     {
-        reduct_item_mark(REDUCT_ARENA_TO_ITEM(atom->arena));
+        reduct_item_mark(REDUCT_ARENA_TO_ITEM(string->arena));
     }
 }
 
@@ -484,8 +480,8 @@ REDUCT_API void reduct_item_mark(reduct_item_t* item)
     case REDUCT_ITEM_TYPE_LIST:
         reduct_item_mark_list(&item->list);
         break;
-    case REDUCT_ITEM_TYPE_ATOM:
-        reduct_item_mark_atom(&item->atom);
+    case REDUCT_ITEM_TYPE_STRING:
+        reduct_item_mark_string(&item->string);
         break;
     case REDUCT_ITEM_TYPE_FUNCTION:
         reduct_item_mark_function(&item->function);

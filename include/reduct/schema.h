@@ -7,7 +7,7 @@
 #include <stdbool.h>
 
 struct reduct;
-typedef struct reduct_atom reduct_atom_t;
+typedef struct reduct_string reduct_string_t;
 
 /**
  * @file schema.h
@@ -48,10 +48,10 @@ typedef enum reduct_schema_type
     REDUCT_SCHEMA_TYPE_INT,    ///< Signed integer.
     REDUCT_SCHEMA_TYPE_FLOAT,  ///< Float or double.
     REDUCT_SCHEMA_TYPE_BOOL,   ///< A `bool`.
-    REDUCT_SCHEMA_TYPE_STRING, ///< An array of characters.
+    REDUCT_SCHEMA_TYPE_CSTR,   ///< A null terminated array of characters.
     REDUCT_SCHEMA_TYPE_HANDLE, ///< A `reduct_handle_t`.
     REDUCT_SCHEMA_TYPE_ARRAY,  ///< A fixed-size array of primitives.
-    REDUCT_SCHEMA_TYPE_ATOM,   ///< A pointer to a `reduct_atom_t`.
+    REDUCT_SCHEMA_TYPE_STRING, ///< A pointer to a `reduct_string_t`.
     REDUCT_SCHEMA_TYPE_LIST,   ///< A pointer to a `reduct_list_t`.
     REDUCT_SCHEMA_TYPE_ENUM,   ///< An enumerator, validated against a keyword table and stored as an integer.
 } reduct_schema_type_t;
@@ -163,15 +163,15 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
     reduct_schema_apply_flags_t flags, void* out);
 
 /**
- * @brief Look up which field an atom corresponds to within a schema.
+ * @brief Look up which field a string corresponds to within a schema.
  *
  * @param reduct Pointer to the Reduct structure.
  * @param id The schema ID.
- * @param keyAtom The atom to look up.
- * @return The index of the field, or `REDUCT_SCHEMA_INDEX_NONE` if the atom is not a key in the schema.
+ * @param keyString The string to look up.
+ * @return The index of the field, or `REDUCT_SCHEMA_INDEX_NONE` if the string is not a key in the schema.
  */
 REDUCT_API reduct_schema_index_t reduct_schema_find(struct reduct* reduct, reduct_schema_id_t id,
-    reduct_atom_t* keyAtom);
+    reduct_string_t* keyString);
 
 /**
  * @brief Get the number of fields in a schema.

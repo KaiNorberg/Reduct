@@ -1,4 +1,3 @@
-#include <reduct/atom.h>
 #include <reduct/char.h>
 #include <reduct/core.h>
 #include <reduct/defs.h>
@@ -6,6 +5,7 @@
 #include <reduct/gc.h>
 #include <reduct/handle.h>
 #include <reduct/item.h>
+#include <reduct/string.h>
 #include <reduct/stringify.h>
 
 REDUCT_API reduct_handle_type_t reduct_handle_get_type(reduct_handle_t handle)
@@ -27,13 +27,9 @@ REDUCT_API reduct_handle_type_t reduct_handle_get_type(reduct_handle_t handle)
     {
         return REDUCT_HANDLE_TYPE_NONE;
     }
-    case REDUCT_ITEM_TYPE_ATOM:
+    case REDUCT_ITEM_TYPE_STRING:
     {
-        if (reduct_atom_is_number(&item->atom))
-        {
-            return REDUCT_HANDLE_TYPE_NUMBER;
-        }
-        return REDUCT_HANDLE_TYPE_ATOM;
+        return REDUCT_HANDLE_TYPE_STRING;
     }
     case REDUCT_ITEM_TYPE_LIST:
     {
@@ -78,8 +74,8 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type)
         return "none";
     case REDUCT_HANDLE_TYPE_NUMBER:
         return "number";
-    case REDUCT_HANDLE_TYPE_ATOM:
-        return "atom";
+    case REDUCT_HANDLE_TYPE_STRING:
+        return "string";
     case REDUCT_HANDLE_TYPE_LIST:
         return "list";
     case REDUCT_HANDLE_TYPE_FUNCTION:
@@ -99,20 +95,6 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type)
     }
 }
 
-REDUCT_API void reduct_handle_ensure_item(reduct_t* reduct, reduct_handle_t* handle)
-{
-    assert(reduct != NULL);
-    assert(handle != NULL);
-
-    if (REDUCT_HANDLE_IS_ITEM(*handle))
-    {
-        return;
-    }
-
-    reduct_atom_t* atom = reduct_atom_new_number(reduct, REDUCT_HANDLE_TO_NUMBER(*handle));
-    *handle = REDUCT_HANDLE_FROM_ITEM(REDUCT_ATOM_TO_ITEM(atom));
-}
-
 REDUCT_API bool reduct_handle_is_equal(reduct_t* reduct, reduct_handle_t a, reduct_handle_t b)
 {
     assert(reduct != NULL);
@@ -122,10 +104,10 @@ REDUCT_API bool reduct_handle_is_equal(reduct_t* reduct, reduct_handle_t a, redu
         return true;
     }
 
-    if (REDUCT_HANDLE_IS_NUMBER_SHAPED(a) && REDUCT_HANDLE_IS_NUMBER_SHAPED(b))
+    if (REDUCT_HANDLE_IS_NUMBER(a) && REDUCT_HANDLE_IS_NUMBER(b))
     {
-        double da = reduct_handle_as_number(reduct, a);
-        double db = reduct_handle_as_number(reduct, b);
+        double da = reduct_handle_require_number(reduct, a);
+        double db = reduct_handle_require_number(reduct, b);
         return da == db;
     }
 
@@ -142,11 +124,11 @@ REDUCT_API bool reduct_handle_is_equal(reduct_t* reduct, reduct_handle_t a, redu
         return false;
     }
 
-    if (itemA->type == REDUCT_ITEM_TYPE_ATOM)
+    if (itemA->type == REDUCT_ITEM_TYPE_STRING)
     {
-        reduct_atom_t* atomA = &itemA->atom;
-        reduct_atom_t* atomB = &itemB->atom;
-        return reduct_atom_ensure_interned(reduct, atomA) == reduct_atom_ensure_interned(reduct, atomB);
+        reduct_string_t* stringA = &itemA->string;
+        reduct_string_t* stringB = &itemB->string;
+        return reduct_string_ensure_interned(reduct, stringA) == reduct_string_ensure_interned(reduct, stringB);
     }
 
     if (itemA->type == REDUCT_ITEM_TYPE_LIST)
@@ -194,21 +176,21 @@ REDUCT_API int64_t reduct_handle_compare(reduct_t* reduct, reduct_handle_t a, re
     {
     case REDUCT_HANDLE_TYPE_NUMBER:
     {
-        double da = reduct_handle_as_number(reduct, a);
-        double db = reduct_handle_as_number(reduct, b);
+        double da = reduct_handle_require_number(reduct, a);
+        double db = reduct_handle_require_number(reduct, b);
         return (da > db) - (da < db);
     }
-    case REDUCT_HANDLE_TYPE_ATOM:
+    case REDUCT_HANDLE_TYPE_STRING:
     {
-        reduct_atom_t* atomA = REDUCT_HANDLE_TO_ATOM(a);
-        reduct_atom_t* atomB = REDUCT_HANDLE_TO_ATOM(b);
-        uint32_t minLen = REDUCT_MIN(atomA->length, atomB->length);
-        int res = memcmp(atomA->string, atomB->string, minLen);
+        reduct_string_t* stringA = REDUCT_HANDLE_TO_STRING(a);
+        reduct_string_t* stringB = REDUCT_HANDLE_TO_STRING(b);
+        uint32_t minLen = REDUCT_MIN(stringA->length, stringB->length);
+        int res = memcmp(stringA->chars, stringB->chars, minLen);
         if (res != 0)
         {
             return (int64_t)res;
         }
-        return (int64_t)atomA->length - (int64_t)atomB->length;
+        return (int64_t)stringA->length - (int64_t)stringB->length;
     }
     case REDUCT_HANDLE_TYPE_LIST:
     {
@@ -232,16 +214,14 @@ REDUCT_API int64_t reduct_handle_compare(reduct_t* reduct, reduct_handle_t a, re
     }
 }
 
-REDUCT_API void reduct_handle_atom_string(reduct_t* reduct, reduct_handle_t* handle, const char** outStr,
-    size_t* outLen)
+REDUCT_API void reduct_handle_string_data(reduct_t* reduct, reduct_handle_t handle, const char** outStr, size_t* outLen)
 {
-    reduct_handle_ensure_item(reduct, handle);
-    reduct_item_t* item = REDUCT_HANDLE_TO_ITEM(*handle);
-    if (item->type != REDUCT_ITEM_TYPE_ATOM)
+    reduct_item_t* item = reduct_handle_as_item(reduct, handle);
+    if (item->type != REDUCT_ITEM_TYPE_STRING)
     {
-        REDUCT_ERROR_THROW(reduct, "expected atom, got %s", reduct_item_type_str(item));
+        REDUCT_ERROR_THROW(reduct, "expected string, got %s", reduct_item_type_str(item));
     }
-    *outStr = item->atom.string;
+    *outStr = item->string.chars;
     *outLen = item->length;
 }
 
@@ -261,10 +241,10 @@ REDUCT_API reduct_handle_t reduct_handle_nth(reduct_t* reduct, reduct_handle_t h
     {
     case REDUCT_ITEM_TYPE_LIST:
         return item->list.handles[index];
-    case REDUCT_ITEM_TYPE_ATOM:
-        return REDUCT_HANDLE_FROM_ATOM(reduct_atom_new_copy(reduct, &item->atom.string[index], 1));
+    case REDUCT_ITEM_TYPE_STRING:
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer(reduct, &item->string.chars[index], 1));
     default:
-        REDUCT_ERROR_THROW(reduct, "expected list or atom, got %s", reduct_item_type_str(item));
+        REDUCT_ERROR_THROW(reduct, "expected list or string, got %s", reduct_item_type_str(item));
     }
 }
 
@@ -282,16 +262,16 @@ REDUCT_API bool reduct_handle_is_str(reduct_t* reduct, reduct_handle_t handle, c
     assert(reduct != NULL);
     assert(str != NULL);
 
-    if (!REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (!REDUCT_HANDLE_IS_STRING(handle))
     {
         return false;
     }
 
     reduct_item_t* item = reduct_handle_as_item(reduct, handle);
-    if (item->type != REDUCT_ITEM_TYPE_ATOM)
+    if (item->type != REDUCT_ITEM_TYPE_STRING)
     {
         return false;
     }
 
-    return reduct_atom_is_equal(&item->atom, str, strlen(str));
+    return reduct_string_is_equal(&item->string, str, strlen(str));
 }

@@ -1,11 +1,12 @@
-#include <reduct/atom.h>
 #include <reduct/char.h>
 #include <reduct/core.h>
 #include <reduct/error.h>
 #include <reduct/gc.h>
 #include <reduct/item.h>
 #include <reduct/list.h>
+#include <reduct/number.h>
 #include <reduct/parse.h>
+#include <reduct/string.h>
 
 typedef struct
 {
@@ -24,9 +25,9 @@ static inline reduct_site_t reduct_parse_site(reduct_parse_ctx_t* ctx, const cha
 
 static reduct_handle_t reduct_parse_expression(reduct_parse_ctx_t* ctx);
 static inline reduct_list_t* reduct_parse_list(reduct_parse_ctx_t* ctx, char expectedClose, size_t position);
-static inline reduct_atom_t* reduct_parse_quoted_atom(reduct_parse_ctx_t* ctx);
-static inline reduct_atom_t* reduct_parse_unquoted_atom(reduct_parse_ctx_t* ctx);
-static inline reduct_list_t* reduct_parse_infix(reduct_parse_ctx_t* ctx, size_t position);
+static inline reduct_string_t* reduct_parse_quoted_string(reduct_parse_ctx_t* ctx);
+static inline reduct_handle_t reduct_parse_unquoted_string(reduct_parse_ctx_t* ctx);
+static inline reduct_handle_t reduct_parse_infix(reduct_parse_ctx_t* ctx, size_t position);
 
 static void reduct_parse_whitespace(reduct_parse_ctx_t* ctx)
 {
@@ -97,56 +98,56 @@ static reduct_handle_t reduct_parse_dot_chain(reduct_parse_ctx_t* ctx, reduct_ha
     reduct_handle_t current = head;
     while (1)
     {
-        if (!REDUCT_HANDLE_IS_ATOM(current))
+        if (!REDUCT_HANDLE_IS_STRING(current))
         {
             REDUCT_SCRATCH_GROW(ctx->reduct, pathHandles, reduct_handle_t, pathCount + 1);
             pathHandles[pathCount++] = current;
             break;
         }
 
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(current);
-        const char* start = atom->string;
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(current);
+        const char* start = string->chars;
         const char* dot;
 
-        while ((dot = memchr(start, '.', (size_t)(atom->string + atom->length - start))) != NULL)
+        while ((dot = memchr(start, '.', (size_t)(string->chars + string->length - start))) != NULL)
         {
             size_t len = (size_t)(dot - start);
             if (len > 0)
             {
-                reduct_atom_t* part = reduct_atom_lookup(ctx->reduct, start, len,
-                    isFirst ? REDUCT_ATOM_LOOKUP_NONE : REDUCT_ATOM_LOOKUP_QUOTED);
+                reduct_string_t* part = reduct_string_lookup(ctx->reduct, start, len,
+                    isFirst ? REDUCT_STRING_LOOKUP_NONE : REDUCT_STRING_LOOKUP_QUOTED);
                 if (isFirst)
                 {
-                    target = REDUCT_HANDLE_FROM_ATOM(part);
+                    target = REDUCT_HANDLE_FROM_STRING(part);
                     isFirst = false;
                 }
                 else
                 {
                     REDUCT_SCRATCH_GROW(ctx->reduct, pathHandles, reduct_handle_t, pathCount + 1);
-                    pathHandles[pathCount++] = REDUCT_HANDLE_FROM_ATOM(part);
+                    pathHandles[pathCount++] = REDUCT_HANDLE_FROM_STRING(part);
                 }
             }
             start = dot + 1;
         }
 
-        size_t remaining = (size_t)(atom->string + atom->length - start);
+        size_t remaining = (size_t)(string->chars + string->length - start);
         if (remaining > 0)
         {
-            reduct_atom_t* part = reduct_atom_lookup(ctx->reduct, start, remaining,
-                isFirst ? REDUCT_ATOM_LOOKUP_NONE : REDUCT_ATOM_LOOKUP_QUOTED);
+            reduct_string_t* part = reduct_string_lookup(ctx->reduct, start, remaining,
+                isFirst ? REDUCT_STRING_LOOKUP_NONE : REDUCT_STRING_LOOKUP_QUOTED);
             if (isFirst)
             {
-                target = REDUCT_HANDLE_FROM_ATOM(part);
+                target = REDUCT_HANDLE_FROM_STRING(part);
                 isFirst = false;
             }
             else
             {
                 REDUCT_SCRATCH_GROW(ctx->reduct, pathHandles, reduct_handle_t, pathCount + 1);
-                pathHandles[pathCount++] = REDUCT_HANDLE_FROM_ATOM(part);
+                pathHandles[pathCount++] = REDUCT_HANDLE_FROM_STRING(part);
             }
         }
 
-        if (atom->length > 0 && atom->string[atom->length - 1] == '.')
+        if (string->length > 0 && string->chars[string->length - 1] == '.')
         {
             reduct_parse_whitespace(ctx);
             if (ctx->ptr >= ctx->module->end)
@@ -177,19 +178,19 @@ static reduct_handle_t reduct_parse_expression(reduct_parse_ctx_t* ctx)
         return REDUCT_HANDLE_FROM_LIST(reduct_parse_list(ctx, ')', pos));
     case '{':
         ctx->ptr++;
-        return REDUCT_HANDLE_FROM_LIST(reduct_parse_infix(ctx, pos));
+        return reduct_parse_infix(ctx, pos);
     case '"':
         ctx->ptr++;
-        return REDUCT_HANDLE_FROM_ATOM(reduct_parse_quoted_atom(ctx));
+        return REDUCT_HANDLE_FROM_STRING(reduct_parse_quoted_string(ctx));
     default:
-        result = REDUCT_HANDLE_FROM_ATOM(reduct_parse_unquoted_atom(ctx));
+        result = reduct_parse_unquoted_string(ctx);
         break;
     }
 
-    if (REDUCT_HANDLE_IS_ATOM(result))
+    if (REDUCT_HANDLE_IS_STRING(result))
     {
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(result);
-        if (!reduct_atom_is_number(atom) && memchr(atom->string, '.', atom->length))
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(result);
+        if (memchr(string->chars, '.', string->length))
         {
             return reduct_parse_dot_chain(ctx, result);
         }
@@ -212,17 +213,17 @@ typedef enum
     REDUCT_PARSE_PRECEDENCE_MAX,
 } reduct_parse_precedence_t;
 
-static bool reduct_parse_compare_suffix(reduct_atom_t* atom, const char* suffix)
+static bool reduct_parse_compare_suffix(reduct_string_t* string, const char* suffix)
 {
     size_t suffixLen = strlen(suffix);
-    if (atom->length < suffixLen)
+    if (string->length < suffixLen)
     {
         return false;
     }
-    return memcmp(atom->string + atom->length - suffixLen, suffix, suffixLen) == 0;
+    return memcmp(string->chars + string->length - suffixLen, suffix, suffixLen) == 0;
 }
 
-static reduct_atom_t* reduct_parse_get_operator_atom(reduct_parse_ctx_t* ctx, reduct_handle_t handle, bool unary)
+static reduct_string_t* reduct_parse_get_operator_string(reduct_parse_ctx_t* ctx, reduct_handle_t handle, bool unary)
 {
     if (!REDUCT_HANDLE_IS_ITEM(handle))
     {
@@ -230,20 +231,20 @@ static reduct_atom_t* reduct_parse_get_operator_atom(reduct_parse_ctx_t* ctx, re
     }
     reduct_item_t* item = REDUCT_HANDLE_TO_ITEM(handle);
 
-    if (item->type == REDUCT_ITEM_TYPE_ATOM)
+    if (item->type == REDUCT_ITEM_TYPE_STRING)
     {
-        return &item->atom;
+        return &item->string;
     }
     else if (!unary && item->type == REDUCT_ITEM_TYPE_LIST && item->length >= 3)
     {
         reduct_list_t* list = &item->list;
         reduct_handle_t head = list->handles[0];
-        if (REDUCT_HANDLE_IS_ATOM(head) && reduct_atom_is_equal(REDUCT_HANDLE_TO_ATOM(head), "get-in", 6))
+        if (REDUCT_HANDLE_IS_STRING(head) && reduct_string_is_equal(REDUCT_HANDLE_TO_STRING(head), "get-in", 6))
         {
             reduct_handle_t last = list->handles[list->length - 1];
-            if (REDUCT_HANDLE_IS_ATOM(last))
+            if (REDUCT_HANDLE_IS_STRING(last))
             {
-                return REDUCT_HANDLE_TO_ATOM(last);
+                return REDUCT_HANDLE_TO_STRING(last);
             }
         }
     }
@@ -253,24 +254,24 @@ static reduct_atom_t* reduct_parse_get_operator_atom(reduct_parse_ctx_t* ctx, re
 static reduct_parse_precedence_t reduct_parse_get_precedence(reduct_parse_ctx_t* ctx, reduct_handle_t handle,
     bool unary)
 {
-    reduct_atom_t* atom = reduct_parse_get_operator_atom(ctx, handle, unary);
+    reduct_string_t* string = reduct_parse_get_operator_string(ctx, handle, unary);
 
-    if (atom == NULL)
+    if (string == NULL)
     {
         return REDUCT_PARSE_PRECEDENCE_NONE;
     }
 
-    if (atom->length == 0)
+    if (string->length == 0)
     {
         return REDUCT_PARSE_PRECEDENCE_NONE;
     }
 
-    char last = atom->string[atom->length - 1];
+    char last = string->chars[string->length - 1];
 
     if (unary)
     {
-        if ((last == 't' && reduct_parse_compare_suffix(atom, "not")) ||
-            (last == '-' && reduct_parse_compare_suffix(atom, "-")))
+        if ((last == 't' && reduct_parse_compare_suffix(string, "not")) ||
+            (last == '-' && reduct_parse_compare_suffix(string, "-")))
         {
             return REDUCT_PARSE_PRECEDENCE_UNARY;
         }
@@ -280,40 +281,40 @@ static reduct_parse_precedence_t reduct_parse_get_precedence(reduct_parse_ctx_t*
     switch (last)
     {
     case 'r':
-        if (reduct_parse_compare_suffix(atom, "or"))
+        if (reduct_parse_compare_suffix(string, "or"))
         {
             return REDUCT_PARSE_PRECEDENCE_LOGICAL_OR;
         }
         break;
     case 'd':
-        if (reduct_parse_compare_suffix(atom, "and"))
+        if (reduct_parse_compare_suffix(string, "and"))
         {
             return REDUCT_PARSE_PRECEDENCE_LOGICAL_AND;
         }
         break;
     case '<':
-        if (reduct_parse_compare_suffix(atom, "<<"))
+        if (reduct_parse_compare_suffix(string, "<<"))
         {
             return REDUCT_PARSE_PRECEDENCE_SHIFT;
         }
-        if (reduct_parse_compare_suffix(atom, "<"))
+        if (reduct_parse_compare_suffix(string, "<"))
         {
             return REDUCT_PARSE_PRECEDENCE_COMPARISON;
         }
         break;
     case '>':
-        if (reduct_parse_compare_suffix(atom, ">>"))
+        if (reduct_parse_compare_suffix(string, ">>"))
         {
             return REDUCT_PARSE_PRECEDENCE_SHIFT;
         }
-        if (reduct_parse_compare_suffix(atom, ">"))
+        if (reduct_parse_compare_suffix(string, ">"))
         {
             return REDUCT_PARSE_PRECEDENCE_COMPARISON;
         }
         break;
     case '=':
-        if (reduct_parse_compare_suffix(atom, "==") || reduct_parse_compare_suffix(atom, "!=") ||
-            reduct_parse_compare_suffix(atom, "<=") || reduct_parse_compare_suffix(atom, ">="))
+        if (reduct_parse_compare_suffix(string, "==") || reduct_parse_compare_suffix(string, "!=") ||
+            reduct_parse_compare_suffix(string, "<=") || reduct_parse_compare_suffix(string, ">="))
         {
             return REDUCT_PARSE_PRECEDENCE_COMPARISON;
         }
@@ -321,8 +322,8 @@ static reduct_parse_precedence_t reduct_parse_get_precedence(reduct_parse_ctx_t*
     case '&':
     case '|':
     case '^':
-        if (reduct_parse_compare_suffix(atom, "&") || reduct_parse_compare_suffix(atom, "|") ||
-            reduct_parse_compare_suffix(atom, "^"))
+        if (reduct_parse_compare_suffix(string, "&") || reduct_parse_compare_suffix(string, "|") ||
+            reduct_parse_compare_suffix(string, "^"))
         {
             return REDUCT_PARSE_PRECEDENCE_BITWISE;
         }
@@ -330,23 +331,23 @@ static reduct_parse_precedence_t reduct_parse_get_precedence(reduct_parse_ctx_t*
     case '*':
     case '/':
     case '%':
-        if (reduct_parse_compare_suffix(atom, "*") || reduct_parse_compare_suffix(atom, "/") ||
-            reduct_parse_compare_suffix(atom, "%"))
+        if (reduct_parse_compare_suffix(string, "*") || reduct_parse_compare_suffix(string, "/") ||
+            reduct_parse_compare_suffix(string, "%"))
         {
             return REDUCT_PARSE_PRECEDENCE_MUL_DIV;
         }
         break;
     case '+':
     case '-':
-        if (reduct_parse_compare_suffix(atom, "+") || reduct_parse_compare_suffix(atom, "-"))
+        if (reduct_parse_compare_suffix(string, "+") || reduct_parse_compare_suffix(string, "-"))
         {
             return REDUCT_PARSE_PRECEDENCE_ADD_SUB;
         }
         break;
     }
 
-    const char* ptr = ctx->module->buffer + REDUCT_ATOM_TO_ITEM(atom)->site.offset;
-    REDUCT_PARSE_ERROR(ctx, ptr, "unexpected operator '%.*s'", (int)atom->length, atom->string);
+    const char* ptr = ctx->module->buffer + REDUCT_STRING_TO_ITEM(string)->site.offset;
+    REDUCT_PARSE_ERROR(ctx, ptr, "unexpected operator '%.*s'", (int)string->length, string->chars);
 }
 
 static reduct_handle_t reduct_parse_infix_transform_recursive(reduct_parse_ctx_t* ctx, reduct_list_t* list, size_t* pos,
@@ -388,10 +389,10 @@ static reduct_handle_t reduct_parse_infix_transform_recursive(reduct_parse_ctx_t
         (*pos)++;
         if (*pos >= list->length)
         {
-            reduct_atom_t* opAtom = reduct_parse_get_operator_atom(ctx, op, false);
+            reduct_string_t* opString = reduct_parse_get_operator_string(ctx, op, false);
             reduct_item_t* opItem = REDUCT_HANDLE_TO_ITEM(op);
             REDUCT_PARSE_ERROR(ctx, ctx->module->buffer + opItem->site.offset,
-                "infix operator '%.*s' missing right operand", (int)opAtom->length, opAtom->string);
+                "infix operator '%.*s' missing right operand", (int)opString->length, opString->chars);
         }
 
         reduct_handle_t right = reduct_parse_infix_transform_recursive(ctx, list, pos, prec + 1);
@@ -406,25 +407,72 @@ static reduct_handle_t reduct_parse_infix_transform_recursive(reduct_parse_ctx_t
     return left;
 }
 
-static reduct_list_t* reduct_parse_infix_transform(reduct_parse_ctx_t* ctx, reduct_list_t* list)
+static inline reduct_handle_t reduct_parse_infix(reduct_parse_ctx_t* ctx, size_t position)
 {
+    reduct_list_t* list = reduct_parse_list(ctx, '}', position);
+
     if (list->length == 0)
     {
-        return reduct_list_new(ctx->reduct, 0);
+        return REDUCT_HANDLE_FROM_LIST(reduct_list_new(ctx->reduct, 0));
     }
 
     size_t pos = 0;
     reduct_handle_t result = reduct_parse_infix_transform_recursive(ctx, list, &pos, REDUCT_PARSE_PRECEDENCE_NONE);
-    return REDUCT_HANDLE_TO_LIST(result);
+
+    if (pos < list->length)
+    {
+        reduct_string_t* string = reduct_parse_get_operator_string(ctx, list->handles[pos], false);
+        const char* ptr = ctx->module->buffer + position;
+
+        if (string != NULL)
+        {
+            REDUCT_PARSE_ERROR(ctx, ptr, "missing operator before '%.*s'", (int)string->length, string->chars);
+        }
+        REDUCT_PARSE_ERROR(ctx, ptr, "missing operator in infix block");
+    }
+
+    return result;
 }
 
-static inline reduct_list_t* reduct_parse_infix(reduct_parse_ctx_t* ctx, size_t position)
+static inline void reduct_parse_validate_escapes(reduct_parse_ctx_t* ctx, const char* start, size_t len)
 {
-    reduct_list_t* list = reduct_parse_list(ctx, '}', position);
-    return reduct_parse_infix_transform(ctx, list);
+    assert(ctx != NULL);
+    assert(start != NULL);
+
+    for (size_t i = 0; i < len; i++)
+    {
+        if (start[i] != '\\')
+        {
+            continue;
+        }
+
+        if (i + 1 >= len)
+        {
+            REDUCT_PARSE_ERROR(ctx, start + i, "unexpected '\\' at the end of a quoted string");
+        }
+
+        char escaped = start[++i];
+        if (reductCharTable[(unsigned char)escaped].decodeEscape != 0)
+        {
+            continue;
+        }
+
+        if (escaped == 'x')
+        {
+            if (i + 2 >= len || !REDUCT_CHAR_IS_HEX_DIGIT(start[i + 1]) || !REDUCT_CHAR_IS_HEX_DIGIT(start[i + 2]))
+            {
+                REDUCT_PARSE_ERROR(ctx, start + i - 1, "invalid hexadecimal escape sequence, expected two hex digits");
+            }
+
+            i += 2;
+            continue;
+        }
+
+        REDUCT_PARSE_ERROR(ctx, start + i - 1, "unknown escape sequence '\\%c'", escaped);
+    }
 }
 
-static inline reduct_atom_t* reduct_parse_quoted_atom(reduct_parse_ctx_t* ctx)
+static inline reduct_string_t* reduct_parse_quoted_string(reduct_parse_ctx_t* ctx)
 {
     assert(ctx != NULL);
 
@@ -451,9 +499,11 @@ static inline reduct_atom_t* reduct_parse_quoted_atom(reduct_parse_ctx_t* ctx)
     }
 
     size_t len = (size_t)(ctx->ptr - start);
-    reduct_atom_t* atom = reduct_atom_lookup(ctx->reduct, start, len, REDUCT_ATOM_LOOKUP_QUOTED);
+    reduct_parse_validate_escapes(ctx, start, len);
 
-    reduct_item_t* item = REDUCT_ATOM_TO_ITEM(atom);
+    reduct_string_t* string = reduct_string_lookup(ctx->reduct, start, len, REDUCT_STRING_LOOKUP_QUOTED);
+
+    reduct_item_t* item = REDUCT_STRING_TO_ITEM(string);
     item->site = (reduct_site_t){.offset = (uint32_t)(start - ctx->module->buffer), .moduleId = ctx->module->id};
 
     if (*ctx->ptr == '"')
@@ -461,10 +511,10 @@ static inline reduct_atom_t* reduct_parse_quoted_atom(reduct_parse_ctx_t* ctx)
         ctx->ptr++;
     }
 
-    return atom;
+    return string;
 }
 
-static inline reduct_atom_t* reduct_parse_unquoted_atom(reduct_parse_ctx_t* ctx)
+static inline reduct_handle_t reduct_parse_unquoted_string(reduct_parse_ctx_t* ctx)
 {
     assert(ctx != NULL);
 
@@ -481,12 +531,18 @@ static inline reduct_atom_t* reduct_parse_unquoted_atom(reduct_parse_ctx_t* ctx)
         REDUCT_PARSE_ERROR(ctx, ctx->ptr, "unexpected character '%c'", *ctx->ptr);
     }
 
-    reduct_atom_t* atom = reduct_atom_lookup(ctx->reduct, start, len, REDUCT_ATOM_LOOKUP_NONE);
+    double value = 0.0;
+    if (reduct_number_parse(start, len, &value))
+    {
+        return REDUCT_HANDLE_FROM_NUMBER(value);
+    }
 
-    reduct_item_t* item = REDUCT_ATOM_TO_ITEM(atom);
+    reduct_string_t* string = reduct_string_lookup(ctx->reduct, start, len, REDUCT_STRING_LOOKUP_NONE);
+
+    reduct_item_t* item = REDUCT_STRING_TO_ITEM(string);
     item->site = (reduct_site_t){.offset = (uint32_t)(start - ctx->module->buffer), .moduleId = ctx->module->id};
 
-    return atom;
+    return REDUCT_HANDLE_FROM_STRING(string);
 }
 
 static inline reduct_list_t* reduct_parse_list(reduct_parse_ctx_t* ctx, char expectedClose, size_t position)

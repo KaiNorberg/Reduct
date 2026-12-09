@@ -5,13 +5,14 @@
 (def my-lambda (lambda (x) x))
 
 (-> (world!)
-    (assert! (== (atom? text) true) "atom? should return true for string atoms")
-    (assert! (== (atom? num-int) true) "atom? should return true for number atoms")
-    (assert! (== (atom? my-list) false) "atom? should return false for lists")
-    (assert! (== (atom? text num-int num-float) true) "atom? should return true if all items are atoms")
-    (assert! (== (atom? text my-list) false) "atom? should return false if any item is not an atom")
+    (assert! (== (string? text) true) "string? should return true for strings")
+    (assert! (== (string? num-int) false) "string? should return false for numbers")
+    (assert! (== (string? my-list) false) "string? should return false for lists")
+    (assert! (== (string? text (format "{}" num-int)) true) "string? should return true if all items are strings")
+    (assert! (== (string? text my-list) false) "string? should return false if any item is not a string")
 
     (assert! (== (number? num-int) true) "number? should return true for integers")
+    (assert! (== (number? (format "{}" num-int)) false) "number? should return false for text that spells a number")
     (assert! (== (number? num-float) true) "number? should return true for floats")
     (assert! (== (number? text) false) "number? should return false for strings")
     (assert! (== (number? num-int num-float) true) "number? should return true if all items are numbers")
@@ -34,7 +35,7 @@
     (assert! (== (callable? my-lambda text) false) "callable? should return false if any item is not a callable")
 
     (assert! (== (list? my-list) true) "list? should return true for lists")
-    (assert! (== (list? text) false) "list? should return false for atoms")
+    (assert! (== (list? text) false) "list? should return false for strings")
     (assert! (== (list? my-list (list 4 5)) true) "list? should return true if all items are lists")
     (assert! (== (list? my-list text) false) "list? should return false if any item is not a list")
 

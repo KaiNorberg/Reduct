@@ -36,20 +36,7 @@ REDUCT_API reduct_closure_t* reduct_closure_new(struct reduct* reduct, reduct_fu
 
     for (uint16_t i = 0; i < function->constantCount; i++)
     {
-        reduct_handle_t handle = function->constants[i];
-
-        if (REDUCT_HANDLE_IS_ATOM(handle))
-        {
-            reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
-            if (reduct_atom_is_number(atom))
-            {
-                closure->constants[function->captureCount + i] =
-                    REDUCT_HANDLE_FROM_NUMBER(reduct_atom_get_number(atom));
-                continue;
-            }
-        }
-
-        closure->constants[function->captureCount + i] = handle;
+        closure->constants[function->captureCount + i] = function->constants[i];
     }
 
     return closure;

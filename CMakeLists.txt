@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(reduct VERSION 4.4.2 LANGUAGES C)
+project(reduct VERSION 5.0.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -42,7 +42,7 @@ configure_file(
 
 set(REDUCT_SOURCES
     src/arena.c
-    src/atom.c
+    src/string.c
     src/char.c
     src/closure.c
     src/emit.c
@@ -60,6 +60,7 @@ set(REDUCT_SOURCES
     src/item.c
     src/list.c
     src/native.c
+    src/number.c
     src/optimize.c
     src/parse.c
     src/schema.c

@@ -1,6 +1,7 @@
 #include <reduct/handle.h>
 #include <reduct/item.h>
 #include <reduct/list.h>
+#include <reduct/number.h>
 #include <reduct/stringify.h>
 
 REDUCT_API size_t reduct_stringify(reduct_t* reduct, reduct_handle_t handle, char* buffer, size_t size)
@@ -17,7 +18,7 @@ REDUCT_API size_t reduct_stringify(reduct_t* reduct, reduct_handle_t handle, cha
     {
         if (REDUCT_HANDLE_IS_NUMBER(handle))
         {
-            return snprintf(buffer, size, "%g", REDUCT_HANDLE_TO_NUMBER(handle));
+            return reduct_number_format(buffer, size, REDUCT_HANDLE_TO_NUMBER(handle));
         }
 
         return snprintf(buffer, size, "<unknown>");
@@ -26,28 +27,24 @@ REDUCT_API size_t reduct_stringify(reduct_t* reduct, reduct_handle_t handle, cha
     reduct_item_t* item = REDUCT_HANDLE_TO_ITEM(handle);
     switch (item->type)
     {
-    case REDUCT_ITEM_TYPE_ATOM:
+    case REDUCT_ITEM_TYPE_STRING:
     {
-        reduct_atom_t* atom = &item->atom;
-        if (!(atom->flags & REDUCT_ATOM_FLAG_QUOTED))
+        reduct_string_t* string = &item->string;
+        if (!(string->flags & REDUCT_STRING_FLAG_QUOTED))
         {
-            if (reduct_atom_is_number(atom))
-            {
-                return snprintf(buffer, size, "%g", reduct_atom_get_number(atom));
-            }
-            else if (reduct_atom_is_native(reduct, atom))
+            if (reduct_string_is_native(reduct, string))
             {
                 const char* anonymous = "anonymous";
 
                 return snprintf(buffer, size, "<native: %.*s>",
-                    atom->length != 0 ? (int)atom->length : (int)strlen(anonymous),
-                    atom->length != 0 ? atom->string : anonymous);
+                    string->length != 0 ? (int)string->length : (int)strlen(anonymous),
+                    string->length != 0 ? string->chars : anonymous);
             }
 
-            return snprintf(buffer, size, "%.*s", (int)atom->length, atom->string);
+            return snprintf(buffer, size, "%.*s", (int)string->length, string->chars);
         }
 
-        return snprintf(buffer, size, "\"%.*s\"", (int)atom->length, atom->string);
+        return snprintf(buffer, size, "\"%.*s\"", (int)string->length, string->chars);
     }
     case REDUCT_ITEM_TYPE_LIST:
     {

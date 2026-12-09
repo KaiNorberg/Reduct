@@ -76,14 +76,14 @@
 
     (assert! (== (explode "ABC") (65 66 67)) "explode should return a list of character codes")
     (assert! (== (implode (65 66 67)) "ABC") "implode should create a string from character codes")
-    (assert! (== (repeat "A" 3) ("A" "A" "A")) "repeat should duplicate an atom n times")
+    (assert! (== (repeat "A" 3) ("A" "A" "A")) "repeat should duplicate a string n times")
     (assert! (== (repeat (1) 2) ((1) (1))) "repeat should duplicate a list n times")
 
     (assert! (== (find nums (lambda (x) (> x 3))) 4) "find should return the first item that satisfies the predicate")
     (assert! (== (find nums (lambda (x) (> x 10))) nil) "find should return nil if no item satisfies the predicate")
 
     (assert! (== (get-in data ("c" "d")) 3) "get-in should retrieve a value from a nested association list using path")
-    (assert! (== (get-in data "a") 1) "get-in should work with a single atom path")
+    (assert! (== (get-in data "a") 1) "get-in should work with a single string path")
     (assert! (== (get-in data ("c" "x") 42) 42) "get-in should return the default value if the path is not found")
     (assert! (== data.c.d 3) "get-in should work with dot syntax for nested access")
     (assert! (== data.a 1) "get-in should work with dot syntax for single level access")

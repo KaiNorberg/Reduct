@@ -1,5 +1,4 @@
 #include "reduct/module.h"
-#include <reduct/atom.h>
 #include <reduct/core.h>
 #include <reduct/defs.h>
 #include <reduct/emit.h>
@@ -12,6 +11,7 @@
 #include <reduct/opcode.h>
 #include <reduct/rvsdg.h>
 #include <reduct/scratch.h>
+#include <reduct/string.h>
 
 #include <stdint.h>
 #include <stdlib.h>

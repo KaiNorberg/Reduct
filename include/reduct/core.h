@@ -2,7 +2,6 @@
 #define REDUCT_CORE_H 1
 
 #include <reduct/arena.h>
-#include <reduct/atom.h>
 #include <reduct/defs.h>
 #include <reduct/error.h>
 #include <reduct/eval.h>
@@ -13,6 +12,7 @@
 #include <reduct/native.h>
 #include <reduct/schema.h>
 #include <reduct/scratch.h>
+#include <reduct/string.h>
 #include <reduct/task.h>
 
 struct reduct_item;
@@ -21,6 +21,7 @@ struct reduct_eval_frame;
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <time.h>
 
 /**
  * @file core.h
@@ -36,7 +37,7 @@ struct reduct_eval_frame;
 #define REDUCT_CONSTANTS_MAX 8 ///< Maximum amount of predefined constants.
 
 #define REDUCT_SCRATCH_INITIAL 128 ///< Initial scratch buffer size.
-#define REDUCT_SCRATCH_MAX 16      ///< The maximum number of scratch buffers.
+#define REDUCT_SCRATCH_SLOTS 16    ///< Initial number of scratch buffers.
 
 /**
  * @brief Global state structure.
@@ -47,10 +48,11 @@ typedef struct reduct_global
     int argc;
     char** argv;
     reduct_handle_t nil;
+    struct timespec startTime; ///< The time the process started, used to report the uptime.
     reduct_module_global_t module;
     struct reduct* threads;
     uint64_t threadCount;
-    reduct_atom_global_t atom;
+    reduct_string_global_t string;
     reduct_native_global_t native;
     reduct_item_global_t item;
     reduct_gc_global_t gc;

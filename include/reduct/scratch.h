@@ -1,13 +1,13 @@
 #ifndef REDUCT_SCRATCH_H
 #define REDUCT_SCRATCH_H 1
 
-#include <reduct/atom.h>
 #include <reduct/defs.h>
 #include <reduct/error.h>
 #include <reduct/item.h>
 #include <reduct/list.h>
 #include <reduct/native.h>
 #include <reduct/schema.h>
+#include <reduct/string.h>
 
 /**
  * @file scratch.h
@@ -18,7 +18,7 @@
  */
 
 #define REDUCT_SCRATCH_INITIAL 128 ///< Initial scratch buffer size.
-#define REDUCT_SCRATCH_MAX 16      ///< The maximum number of scratch buffers.
+#define REDUCT_SCRATCH_SLOTS 16    ///< Initial number of scratch buffers.
 
 /**
  * @brief Scratch buffer structure.
@@ -32,12 +32,16 @@ typedef struct reduct_scratch
 
 /**
  * @brief Per-thread scratch-related state structure.
+ *
+ * The buffers form a stack whose depth follows the number of live scratch allocations.
+ *
  * @struct reduct_scratch_local_t
  */
 typedef struct reduct_scratch_state
 {
-    size_t size;
-    reduct_scratch_t buffers[REDUCT_SCRATCH_MAX];
+    size_t size;                ///< Number of buffers currently allocated.
+    size_t capacity;            ///< Number of buffers reserved.
+    reduct_scratch_t* buffers;  ///< Array of reserved buffers.
 } reduct_scratch_local_t;
 
 /**
@@ -55,7 +59,7 @@ REDUCT_API void reduct_scratch_local_init(reduct_scratch_local_t* local);
 REDUCT_API void reduct_scratch_local_deinit(reduct_scratch_local_t* local);
 
 /**
- * @brief Allocate a scratch buffer.
+ * @brief Allocate a scratch buffer, growing the stack of buffers when it is full.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _name The name of the buffer pointer.
@@ -71,9 +75,21 @@ REDUCT_API void reduct_scratch_local_deinit(reduct_scratch_local_t* local);
         { \
             _needed = 1; \
         } \
-        if ((_reduct)->scratch.size >= REDUCT_SCRATCH_MAX) \
+        if ((_reduct)->scratch.size == (_reduct)->scratch.capacity) \
         { \
-            REDUCT_ERROR_INTERNAL(_reduct, "scratch buffer overflow"); \
+            size_t _capacity = (_reduct)->scratch.capacity == 0 ? REDUCT_SCRATCH_SLOTS : (_reduct)->scratch.capacity * 2; \
+            reduct_scratch_t* _buffers = realloc((_reduct)->scratch.buffers, _capacity * sizeof(reduct_scratch_t)); \
+            if (_buffers == NULL) \
+            { \
+                REDUCT_ERROR_INTERNAL(_reduct, "out of memory"); \
+            } \
+            for (size_t _index = (_reduct)->scratch.capacity; _index < _capacity; _index++) \
+            { \
+                _buffers[_index].buffer = NULL; \
+                _buffers[_index].length = 0; \
+            } \
+            (_reduct)->scratch.buffers = _buffers; \
+            (_reduct)->scratch.capacity = _capacity; \
         } \
         reduct_scratch_t* _s = &(_reduct)->scratch.buffers[(_reduct)->scratch.size++]; \
         if (_s->length < _needed) \
@@ -108,13 +124,14 @@ REDUCT_API void reduct_scratch_local_deinit(reduct_scratch_local_t* local);
         reduct_scratch_t* _s = &(_reduct)->scratch.buffers[(_reduct)->scratch.size - 1]; \
         if (_s->length < _needed) \
         { \
-            char* _grown = realloc(_s->buffer, _needed); \
+            size_t _grownLength = _s->length <= (SIZE_MAX / 2) ? REDUCT_MAX(_needed, _s->length * 2) : _needed; \
+            char* _grown = realloc(_s->buffer, _grownLength); \
             if (_grown == NULL) \
             { \
                 REDUCT_ERROR_INTERNAL(_reduct, "out of memory"); \
             } \
             _s->buffer = _grown; \
-            _s->length = _needed; \
+            _s->length = _grownLength; \
         } \
         _name = (_type*)_s->buffer; \
     } while (0)

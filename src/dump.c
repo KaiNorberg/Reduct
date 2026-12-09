@@ -1,28 +1,31 @@
-#include <reduct/atom.h>
 #include <reduct/dump.h>
 #include <reduct/handle.h>
 #include <reduct/inst.h>
 #include <reduct/item.h>
+#include <reduct/number.h>
 #include <reduct/opcode.h>
 #include <reduct/optimize.h>
 #include <reduct/scratch.h>
+#include <reduct/string.h>
 
 static void reduct_dump_print_handle(reduct_handle_t handle, FILE* out)
 {
     if (REDUCT_HANDLE_IS_NUMBER(handle))
     {
-        fprintf(out, "%g", REDUCT_HANDLE_TO_NUMBER(handle));
+        char text[REDUCT_NUMBER_MAX_LENGTH + 1];
+        reduct_number_format(text, sizeof(text), REDUCT_HANDLE_TO_NUMBER(handle));
+        fputs(text, out);
     }
-    else if (REDUCT_HANDLE_IS_ATOM(handle))
+    else if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
-        if (atom->flags & REDUCT_ATOM_FLAG_QUOTED)
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(handle);
+        if (string->flags & REDUCT_STRING_FLAG_QUOTED)
         {
-            fprintf(out, "\"%.*s\"", (int)atom->length, atom->string);
+            fprintf(out, "\"%.*s\"", (int)string->length, string->chars);
         }
-        else if (atom->length != 0)
+        else if (string->length != 0)
         {
-            fprintf(out, "%.*s", (int)atom->length, atom->string);
+            fprintf(out, "%.*s", (int)string->length, string->chars);
         }
         else
         {
@@ -217,20 +220,22 @@ static void reduct_dump_gv_print_handle(reduct_handle_t handle, FILE* out)
 {
     if (REDUCT_HANDLE_IS_NUMBER(handle))
     {
-        fprintf(out, "%g", REDUCT_HANDLE_TO_NUMBER(handle));
+        char text[REDUCT_NUMBER_MAX_LENGTH + 1];
+        reduct_number_format(text, sizeof(text), REDUCT_HANDLE_TO_NUMBER(handle));
+        fputs(text, out);
     }
-    else if (REDUCT_HANDLE_IS_ATOM(handle))
+    else if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
-        if (atom->flags & REDUCT_ATOM_FLAG_QUOTED)
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(handle);
+        if (string->flags & REDUCT_STRING_FLAG_QUOTED)
         {
             fprintf(out, "\\\"");
-            reduct_dump_escape_gv_record(atom->string, atom->length, out);
+            reduct_dump_escape_gv_record(string->chars, string->length, out);
             fprintf(out, "\\\"");
         }
         else
         {
-            reduct_dump_escape_gv_record(atom->string, atom->length, out);
+            reduct_dump_escape_gv_record(string->chars, string->length, out);
         }
     }
     else if (REDUCT_HANDLE_IS_LIST(handle))

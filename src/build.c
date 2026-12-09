@@ -8,7 +8,7 @@
 
 typedef struct reduct_builder_local
 {
-    reduct_atom_t* key;
+    reduct_string_t* key;
     reduct_rvsdg_origin_t* value;
 } reduct_builder_local_t;
 
@@ -26,11 +26,11 @@ typedef struct reduct_builder
     reduct_t* reduct;
     reduct_item_t* lastItem;
     reduct_builder_scope_t* scope;
-    reduct_atom_t* eAtom;
-    reduct_atom_t* piAtom;
-    reduct_atom_t* nilAtom;
-    reduct_atom_t* trueAtom;
-    reduct_atom_t* falseAtom;
+    reduct_string_t* eString;
+    reduct_string_t* piString;
+    reduct_string_t* nilString;
+    reduct_string_t* trueString;
+    reduct_string_t* falseString;
 } reduct_builder_t;
 
 #define REDUCT_BUILD_ERROR(_builder, _handle, ...) \
@@ -106,13 +106,13 @@ static reduct_rvsdg_origin_t* reduct_build_call(reduct_builder_t* builder, reduc
 }
 
 static inline reduct_builder_local_t* reduct_builder_add_local_to_scope(reduct_builder_t* builder,
-    reduct_builder_scope_t* scope, struct reduct_atom* key, reduct_rvsdg_origin_t* value)
+    reduct_builder_scope_t* scope, struct reduct_string* key, reduct_rvsdg_origin_t* value)
 {
     assert(builder != NULL);
     assert(key != NULL);
     assert(scope != NULL);
 
-    key = reduct_atom_ensure_interned(builder->reduct, key);
+    key = reduct_string_ensure_interned(builder->reduct, key);
     for (size_t i = 0; i < scope->localAmount; i++)
     {
         if (scope->locals[i].key == key)
@@ -133,7 +133,7 @@ static inline reduct_builder_local_t* reduct_builder_add_local_to_scope(reduct_b
     return local;
 }
 
-static inline reduct_builder_local_t* reduct_builder_add_local(reduct_builder_t* builder, struct reduct_atom* key,
+static inline reduct_builder_local_t* reduct_builder_add_local(reduct_builder_t* builder, struct reduct_string* key,
     reduct_rvsdg_origin_t* value)
 {
     return reduct_builder_add_local_to_scope(builder, builder->scope, key, value);
@@ -200,13 +200,13 @@ static reduct_rvsdg_origin_t* reduct_builder_resolve_origin(reduct_builder_t* bu
 }
 
 static reduct_builder_local_t* reduct_builder_resolve_local(reduct_builder_t* builder, reduct_builder_scope_t* scope,
-    struct reduct_atom* key)
+    struct reduct_string* key)
 {
     assert(builder != NULL);
     assert(scope != NULL);
     assert(key != NULL);
 
-    key = reduct_atom_ensure_interned(builder->reduct, key);
+    key = reduct_string_ensure_interned(builder->reduct, key);
     for (size_t i = 0; i < scope->localAmount; i++)
     {
         if (scope->locals[i].key == key)
@@ -332,17 +332,17 @@ static reduct_rvsdg_origin_t* reduct_build_lambda(reduct_builder_t* builder, red
     for (size_t i = 0; i < argsList->length; i++)
     {
         reduct_handle_t param = argsList->handles[i];
-        REDUCT_BUILD_ERROR_ASSERT(builder, REDUCT_HANDLE_IS_ATOM(param), "lambda: parameter must be an atom, got %s",
+        REDUCT_BUILD_ERROR_ASSERT(builder, REDUCT_HANDLE_IS_STRING(param), "lambda: parameter must be a string, got %s",
             REDUCT_HANDLE_GET_TYPE_STRING(param));
 
         reduct_rvsdg_origin_t* value = reduct_rvsdg_region_add_argument(builder->reduct, lambda->firstRegion);
 
-        reduct_atom_t* key = REDUCT_HANDLE_TO_ATOM(param);
-        if (key->length > 0 && key->string[0] == '*')
+        reduct_string_t* key = REDUCT_HANDLE_TO_STRING(param);
+        if (key->length > 0 && key->chars[0] == '*')
         {
             lambda->flags |= REDUCT_RVSDG_NODE_FLAGS_LAMBDA_VARIADIC;
-            reduct_atom_t* nameOnly = reduct_atom_substr(builder->reduct, key, 1, key->length - 1);
-            nameOnly = reduct_atom_ensure_interned(builder->reduct, nameOnly);
+            reduct_string_t* nameOnly = reduct_string_substr(builder->reduct, key, 1, key->length - 1);
+            nameOnly = reduct_string_ensure_interned(builder->reduct, nameOnly);
             reduct_builder_add_local(builder, nameOnly, value);
         }
 
@@ -375,7 +375,7 @@ static reduct_rvsdg_origin_t* reduct_build_thread(reduct_builder_t* builder, red
     {
         reduct_list_t* next;
         reduct_handle_t step = list->handles[i];
-        if (REDUCT_HANDLE_IS_ATOM(step))
+        if (REDUCT_HANDLE_IS_STRING(step))
         {
             next = reduct_list_new(builder->reduct, 2);
             reduct_item_t* nextItem = REDUCT_LIST_TO_ITEM(next);
@@ -410,7 +410,7 @@ static reduct_rvsdg_origin_t* reduct_build_thread(reduct_builder_t* builder, red
         }
         else
         {
-            REDUCT_BUILD_ERROR(builder, step, "->: expected atom or list step, got %s",
+            REDUCT_BUILD_ERROR(builder, step, "->: expected string or list step, got %s",
                 REDUCT_HANDLE_GET_TYPE_STRING(step));
         }
 
@@ -429,10 +429,10 @@ static reduct_rvsdg_origin_t* reduct_build_def(reduct_builder_t* builder, reduct
         (size_t)list->length - 1);
 
     reduct_handle_t name = list->handles[1];
-    REDUCT_BUILD_ERROR_ASSERT(builder, REDUCT_HANDLE_IS_ATOM(name), "def: first argument must be a symbol, got %s",
+    REDUCT_BUILD_ERROR_ASSERT(builder, REDUCT_HANDLE_IS_STRING(name), "def: first argument must be a symbol, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(name));
 
-    reduct_builder_local_t* local = reduct_builder_add_local(builder, REDUCT_HANDLE_TO_ATOM(name), NULL);
+    reduct_builder_local_t* local = reduct_builder_add_local(builder, REDUCT_HANDLE_TO_STRING(name), NULL);
     local->value = reduct_build_handle(builder, list->handles[2]);
     return local->value;
 }
@@ -775,10 +775,10 @@ static reduct_rvsdg_origin_t* reduct_build_match(reduct_builder_t* builder, redu
     static reduct_handle_t reduct_build_##_name##_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
     { \
         REDUCT_ERROR_ASSERT(reduct, argc >= 2, #_op ": expected at least 2 argument(s), got %zu", (size_t)argc); \
-        int64_t res = reduct_handle_as_int(reduct, argv[0]); \
+        int64_t res = (int64_t)reduct_handle_require_number(reduct, argv[0]); \
         for (size_t i = 1; i < argc; i++) \
         { \
-            res _op## = reduct_handle_as_int(reduct, argv[i]); \
+            res _op## = (int64_t)reduct_handle_require_number(reduct, argv[i]); \
         } \
         return REDUCT_HANDLE_FROM_NUMBER((double)res); \
     }
@@ -865,14 +865,14 @@ static reduct_handle_t reduct_build_dec_native(reduct_t* reduct, size_t argc, re
 static reduct_handle_t reduct_build_bnot_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     REDUCT_ERROR_ASSERT(reduct, argc == 1, "~: expected 1 argument(s), got %zu", (size_t)argc);
-    return REDUCT_HANDLE_FROM_NUMBER((double)(~reduct_handle_as_int(reduct, argv[0])));
+    return REDUCT_HANDLE_FROM_NUMBER((double)(~(int64_t)reduct_handle_require_number(reduct, argv[0])));
 }
 
 static reduct_handle_t reduct_build_shl_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     REDUCT_ERROR_ASSERT(reduct, argc == 2, "<<: expected 2 argument(s), got %zu", (size_t)argc);
-    int64_t left = reduct_handle_as_int(reduct, argv[0]);
-    int64_t right = reduct_handle_as_int(reduct, argv[1]);
+    int64_t left = (int64_t)reduct_handle_require_number(reduct, argv[0]);
+    int64_t right = (int64_t)reduct_handle_require_number(reduct, argv[1]);
     if (right < 0 || right >= REDUCT_HANDLE_NUMBER_WIDTH)
     {
         REDUCT_ERROR_THROW(reduct, "<<: shift amount must be 0-%lu, got %lld",
@@ -884,8 +884,8 @@ static reduct_handle_t reduct_build_shl_native(reduct_t* reduct, size_t argc, re
 static reduct_handle_t reduct_build_shr_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     REDUCT_ERROR_ASSERT(reduct, argc == 2, ">>: expected 2 argument(s), got %zu", (size_t)argc);
-    int64_t left = reduct_handle_as_int(reduct, argv[0]);
-    int64_t right = reduct_handle_as_int(reduct, argv[1]);
+    int64_t left = (int64_t)reduct_handle_require_number(reduct, argv[0]);
+    int64_t right = (int64_t)reduct_handle_require_number(reduct, argv[1]);
     if (right < 0 || right >= REDUCT_HANDLE_NUMBER_WIDTH)
     {
         REDUCT_ERROR_THROW(reduct, ">>: shift amount must be 0-%lu, got %lld",
@@ -966,66 +966,61 @@ const reduct_native_t reductIntrinsics[UINT8_MAX + 1] = {
     [REDUCT_OPCODE_GE] = {">=", reduct_build_ge_native, reduct_build_greater_equal},
 };
 
-static inline reduct_rvsdg_origin_t* reduct_build_dispatch_atom(reduct_builder_t* builder, reduct_handle_t handle)
+static inline reduct_rvsdg_origin_t* reduct_build_dispatch_string(reduct_builder_t* builder, reduct_handle_t handle)
 {
     assert(builder != NULL);
 
-    if (REDUCT_HANDLE_IS_NUMBER_SHAPED(handle))
+    reduct_string_t* string = REDUCT_HANDLE_TO_STRING(handle);
+    if (string->flags & REDUCT_STRING_FLAG_QUOTED || reduct_string_is_intrinsic(builder->reduct, string) ||
+        reduct_string_is_native(builder->reduct, string))
     {
         return reduct_build_constant(builder, handle);
     }
 
-    reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
-    if (atom->flags & REDUCT_ATOM_FLAG_QUOTED || reduct_atom_is_intrinsic(builder->reduct, atom) ||
-        reduct_atom_is_native(builder->reduct, atom))
-    {
-        return reduct_build_constant(builder, handle);
-    }
-
-    reduct_builder_local_t* local = reduct_builder_resolve_local(builder, builder->scope, atom);
+    reduct_builder_local_t* local = reduct_builder_resolve_local(builder, builder->scope, string);
     if (local != NULL)
     {
-        REDUCT_BUILD_ERROR_ASSERT(builder, local->value != NULL, "symbol '%.*s' is not yet defined", (int)atom->length,
-            atom->string);
+        REDUCT_BUILD_ERROR_ASSERT(builder, local->value != NULL, "symbol '%.*s' is not yet defined",
+            (int)string->length, string->chars);
         return local->value;
     }
 
-    atom = reduct_atom_ensure_interned(builder->reduct, atom);
-    if (atom == builder->eAtom)
+    string = reduct_string_ensure_interned(builder->reduct, string);
+    if (string == builder->eString)
     {
         return reduct_build_constant(builder, REDUCT_HANDLE_E());
     }
-    if (atom == builder->piAtom)
+    if (string == builder->piString)
     {
         return reduct_build_constant(builder, REDUCT_HANDLE_PI());
     }
-    if (atom == builder->nilAtom)
+    if (string == builder->nilString)
     {
         return reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
     }
-    if (atom == builder->trueAtom)
+    if (string == builder->trueString)
     {
         return reduct_build_constant(builder, REDUCT_HANDLE_TRUE());
     }
-    if (atom == builder->falseAtom)
+    if (string == builder->falseString)
     {
         return reduct_build_constant(builder, REDUCT_HANDLE_FALSE(builder->reduct));
     }
 
-    REDUCT_BUILD_ERROR(builder, handle, "unknown symbol '%.*s'", (int)atom->length, atom->string);
+    REDUCT_BUILD_ERROR(builder, handle, "unknown symbol '%.*s'", (int)string->length, string->chars);
 }
 
 static inline bool reduct_builder_is_data(reduct_builder_t* builder, reduct_handle_t handle)
 {
-    if (REDUCT_HANDLE_IS_NUMBER_SHAPED(handle))
+    if (REDUCT_HANDLE_IS_NUMBER(handle))
     {
         return true;
     }
 
-    if (REDUCT_HANDLE_IS_ATOM(handle))
+    if (REDUCT_HANDLE_IS_STRING(handle))
     {
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(handle);
-        return (atom->flags & REDUCT_ATOM_FLAG_QUOTED) != 0;
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(handle);
+        return (string->flags & REDUCT_STRING_FLAG_QUOTED) != 0;
     }
 
     if (REDUCT_HANDLE_IS_LIST(handle))
@@ -1062,8 +1057,8 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_list(reduct_builder_t
 
     if (REDUCT_HANDLE_IS_INTRINSIC(builder->reduct, head))
     {
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(head);
-        return atom->intrinsic(builder, list);
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(head);
+        return string->intrinsic(builder, list);
     }
 
     reduct_rvsdg_origin_t* callable = reduct_build_handle(builder, head);
@@ -1085,9 +1080,13 @@ static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, red
     }
 
     reduct_rvsdg_origin_t* out;
-    if (REDUCT_HANDLE_IS_ATOM_LIKE(handle))
+    if (REDUCT_HANDLE_IS_NUMBER(handle))
     {
-        out = reduct_build_dispatch_atom(builder, handle);
+        out = reduct_build_constant(builder, handle);
+    }
+    else if (REDUCT_HANDLE_IS_STRING(handle))
+    {
+        out = reduct_build_dispatch_string(builder, handle);
     }
     else if (REDUCT_HANDLE_IS_LIST(handle))
     {
@@ -1171,11 +1170,11 @@ REDUCT_API reduct_handle_t reduct_build(reduct_t* reduct, reduct_handle_t ast)
     reduct_builder_t builder = {
         .reduct = reduct,
         .lastItem = REDUCT_HANDLE_TO_ITEM(ast),
-        .eAtom = reduct_atom_lookup(reduct, "e", 1, REDUCT_ATOM_LOOKUP_NONE),
-        .piAtom = reduct_atom_lookup(reduct, "pi", 2, REDUCT_ATOM_LOOKUP_NONE),
-        .nilAtom = reduct_atom_lookup(reduct, "nil", 3, REDUCT_ATOM_LOOKUP_NONE),
-        .trueAtom = reduct_atom_lookup(reduct, "true", 4, REDUCT_ATOM_LOOKUP_NONE),
-        .falseAtom = reduct_atom_lookup(reduct, "false", 5, REDUCT_ATOM_LOOKUP_NONE),
+        .eString = reduct_string_lookup(reduct, "e", 1, REDUCT_STRING_LOOKUP_NONE),
+        .piString = reduct_string_lookup(reduct, "pi", 2, REDUCT_STRING_LOOKUP_NONE),
+        .nilString = reduct_string_lookup(reduct, "nil", 3, REDUCT_STRING_LOOKUP_NONE),
+        .trueString = reduct_string_lookup(reduct, "true", 4, REDUCT_STRING_LOOKUP_NONE),
+        .falseString = reduct_string_lookup(reduct, "false", 5, REDUCT_STRING_LOOKUP_NONE),
     };
 
     reduct_rvsdg_node_t* lambda = reduct_rvsdg_node_new_lambda(builder.reduct, NULL);

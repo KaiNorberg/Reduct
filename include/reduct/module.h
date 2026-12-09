@@ -147,8 +147,8 @@ REDUCT_API void reduct_module_resolve_path(struct reduct* reduct, const char* pa
  *
  * @param reduct Pointer to the Reduct structure.
  * @param path The path to the module file.
- * @param compiler Handle to an atom storing the name of the compiler to use.
- * @param compilerArgs Handle to an atom storing the compiler arguments.
+ * @param compiler Handle to a string storing the name of the compiler to use.
+ * @param compilerArgs Handle to a string storing the compiler arguments.
  * @return A handle to the root of the parsed module AST.
  */
 REDUCT_API reduct_handle_t reduct_module_import(struct reduct* reduct, reduct_handle_t path, reduct_handle_t compiler,

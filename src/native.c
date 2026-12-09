@@ -1,6 +1,6 @@
-#include <reduct/atom.h>
 #include <reduct/core.h>
 #include <reduct/native.h>
+#include <reduct/string.h>
 
 REDUCT_API void reduct_native_global_init(reduct_native_global_t* global)
 {

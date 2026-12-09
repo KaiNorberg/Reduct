@@ -1,9 +1,9 @@
-#include <reduct/atom.h>
 #include <reduct/core.h>
 #include <reduct/error.h>
 #include <reduct/gc.h>
 #include <reduct/schema.h>
 #include <reduct/standard.h>
+#include <reduct/string.h>
 
 #include <assert.h>
 #include <stdbool.h>
@@ -13,7 +13,7 @@
 
 typedef struct reduct_schema_lookup
 {
-    reduct_atom_t** atoms;
+    reduct_string_t** strings;
     uint32_t* indexes;
     uint32_t capacity;
 } reduct_schema_lookup_t;
@@ -26,9 +26,9 @@ struct reduct_schema_internal
     reduct_schema_t fields[];
 };
 
-static uint32_t reduct_schema_hash_atom(reduct_atom_t* atom)
+static uint32_t reduct_schema_hash_string(reduct_string_t* string)
 {
-    uintptr_t value = (uintptr_t)atom;
+    uintptr_t value = (uintptr_t)string;
     value ^= value >> 16;
     value *= 0x7feb352dU;
     value ^= value >> 15;
@@ -37,17 +37,17 @@ static uint32_t reduct_schema_hash_atom(reduct_atom_t* atom)
     return (uint32_t)value;
 }
 
-static reduct_schema_index_t reduct_schema_lookup_find(const reduct_schema_lookup_t* lookup, reduct_atom_t* atom)
+static reduct_schema_index_t reduct_schema_lookup_find(const reduct_schema_lookup_t* lookup, reduct_string_t* string)
 {
     if (lookup->capacity == 0)
     {
         return REDUCT_SCHEMA_INDEX_NONE;
     }
 
-    uint32_t slot = reduct_schema_hash_atom(atom) & (lookup->capacity - 1);
-    while (lookup->atoms[slot] != NULL)
+    uint32_t slot = reduct_schema_hash_string(string) & (lookup->capacity - 1);
+    while (lookup->strings[slot] != NULL)
     {
-        if (lookup->atoms[slot] == atom)
+        if (lookup->strings[slot] == string)
         {
             return (reduct_schema_index_t)lookup->indexes[slot];
         }
@@ -56,11 +56,11 @@ static reduct_schema_index_t reduct_schema_lookup_find(const reduct_schema_looku
     return REDUCT_SCHEMA_INDEX_NONE;
 }
 
-static bool reduct_schema_lookup_build(reduct_schema_lookup_t* lookup, reduct_atom_t** atoms, uint32_t count)
+static bool reduct_schema_lookup_build(reduct_schema_lookup_t* lookup, reduct_string_t** strings, uint32_t count)
 {
     if (count == 0)
     {
-        lookup->atoms = NULL;
+        lookup->strings = NULL;
         lookup->indexes = NULL;
         lookup->capacity = 0;
         return true;
@@ -72,7 +72,7 @@ static bool reduct_schema_lookup_build(reduct_schema_lookup_t* lookup, reduct_at
         capacity <<= 1;
     }
 
-    reduct_atom_t** slots = (reduct_atom_t**)calloc(capacity, sizeof(reduct_atom_t*));
+    reduct_string_t** slots = (reduct_string_t**)calloc(capacity, sizeof(reduct_string_t*));
     uint32_t* indexes = (uint32_t*)malloc(capacity * sizeof(uint32_t));
     if (slots == NULL || indexes == NULL)
     {
@@ -83,16 +83,16 @@ static bool reduct_schema_lookup_build(reduct_schema_lookup_t* lookup, reduct_at
 
     for (uint32_t i = 0; i < count; i++)
     {
-        uint32_t slot = reduct_schema_hash_atom(atoms[i]) & (capacity - 1);
+        uint32_t slot = reduct_schema_hash_string(strings[i]) & (capacity - 1);
         while (slots[slot] != NULL)
         {
             slot = (slot + 1) & (capacity - 1);
         }
-        slots[slot] = atoms[i];
+        slots[slot] = strings[i];
         indexes[slot] = i;
     }
 
-    lookup->atoms = slots;
+    lookup->strings = slots;
     lookup->indexes = indexes;
     lookup->capacity = capacity;
     return true;
@@ -123,11 +123,11 @@ REDUCT_API void reduct_schema_global_deinit(reduct_schema_global_t* global)
             {
                 if (schema->enums[j].capacity != 0)
                 {
-                    free(schema->enums[j].atoms);
+                    free(schema->enums[j].strings);
                     free(schema->enums[j].indexes);
                 }
             }
-            free(schema->keys.atoms);
+            free(schema->keys.strings);
             free(schema->keys.indexes);
             free(schema);
         }
@@ -174,7 +174,7 @@ REDUCT_API reduct_schema_id_t reduct_schema_new(struct reduct* reduct, size_t co
     }
 
     schema->count = count;
-    schema->keys.atoms = NULL;
+    schema->keys.strings = NULL;
     schema->keys.indexes = NULL;
     schema->keys.capacity = 0;
     schema->enums = (reduct_schema_lookup_t*)(schema->fields + count);
@@ -184,24 +184,23 @@ REDUCT_API reduct_schema_id_t reduct_schema_new(struct reduct* reduct, size_t co
         schema->fields[i] = fields[i];
     }
 
-    reduct_atom_t** keyAtoms = (reduct_atom_t**)malloc(count * sizeof(reduct_atom_t*));
-    if (keyAtoms == NULL)
+    reduct_string_t** keyStrings = (reduct_string_t**)malloc(count * sizeof(reduct_string_t*));
+    if (keyStrings == NULL)
     {
         free(schema);
         REDUCT_ERROR_INTERNAL(reduct, "out of memory");
     }
     for (size_t i = 0; i < count; i++)
     {
-        reduct_atom_t* atom =
-            reduct_atom_lookup(reduct, schema->fields[i].key, strlen(schema->fields[i].key), REDUCT_ATOM_LOOKUP_QUOTED);
-        REDUCT_ERROR_ASSERT(reduct, !(atom->flags & REDUCT_ATOM_FLAG_NUMBER), "schema key cannot be a number");
-        keyAtoms[i] = atom;
-        reduct_atom_retain(reduct, atom);
+        reduct_string_t* string = reduct_string_lookup(reduct, schema->fields[i].key, strlen(schema->fields[i].key),
+            REDUCT_STRING_LOOKUP_QUOTED);
+        keyStrings[i] = string;
+        reduct_string_retain(reduct, string);
     }
 
-    if (!reduct_schema_lookup_build(&schema->keys, keyAtoms, (uint32_t)count))
+    if (!reduct_schema_lookup_build(&schema->keys, keyStrings, (uint32_t)count))
     {
-        free(keyAtoms);
+        free(keyStrings);
         free(schema);
         REDUCT_ERROR_INTERNAL(reduct, "out of memory");
     }
@@ -218,42 +217,41 @@ REDUCT_API reduct_schema_id_t reduct_schema_new(struct reduct* reduct, size_t co
         REDUCT_ERROR_ASSERT(reduct, entryCount == 0 || field->as.enumeration.entries != NULL,
             "schema enum field '%s' has no entry table", field->key);
 
-        reduct_atom_t** valueAtoms = (reduct_atom_t**)malloc(entryCount * sizeof(reduct_atom_t*));
-        if (entryCount > 0 && valueAtoms == NULL)
+        reduct_string_t** valueStrings = (reduct_string_t**)malloc(entryCount * sizeof(reduct_string_t*));
+        if (entryCount > 0 && valueStrings == NULL)
         {
-            free(keyAtoms);
+            free(keyStrings);
             free(schema);
             REDUCT_ERROR_INTERNAL(reduct, "out of memory");
         }
         for (size_t j = 0; j < entryCount; j++)
         {
             const char* keyword = field->as.enumeration.entries[j].keyword;
-            reduct_atom_t* atom = reduct_atom_lookup(reduct, keyword, strlen(keyword), REDUCT_ATOM_LOOKUP_QUOTED);
-            REDUCT_ERROR_ASSERT(reduct, !(atom->flags & REDUCT_ATOM_FLAG_NUMBER),
-                "schema enum keyword cannot be a number");
-            valueAtoms[j] = atom;
-            reduct_atom_retain(reduct, atom);
+            reduct_string_t* string =
+                reduct_string_lookup(reduct, keyword, strlen(keyword), REDUCT_STRING_LOOKUP_QUOTED);
+            valueStrings[j] = string;
+            reduct_string_retain(reduct, string);
         }
 
-        if (!reduct_schema_lookup_build(&schema->enums[i], valueAtoms, (uint32_t)entryCount))
+        if (!reduct_schema_lookup_build(&schema->enums[i], valueStrings, (uint32_t)entryCount))
         {
-            free(valueAtoms);
-            free(keyAtoms);
+            free(valueStrings);
+            free(keyStrings);
             free(schema);
             REDUCT_ERROR_INTERNAL(reduct, "out of memory");
         }
 
         for (size_t j = 0; j < entryCount; j++)
         {
-            if (reduct_schema_lookup_find(&schema->enums[i], valueAtoms[j]) != j)
+            if (reduct_schema_lookup_find(&schema->enums[i], valueStrings[j]) != j)
             {
                 REDUCT_ERROR_ASSERT(reduct, false, "duplicate enum keyword '%s' in schema field '%s'",
                     field->as.enumeration.entries[j].keyword, field->key);
             }
         }
-        free(valueAtoms);
+        free(valueStrings);
     }
-    free(keyAtoms);
+    free(keyStrings);
 
     reduct_rwmutex_write_lock(&reduct->global->schema.mutex);
     reduct->global->schema.schemas[id] = schema;
@@ -264,6 +262,23 @@ REDUCT_API reduct_schema_id_t reduct_schema_new(struct reduct* reduct, size_t co
 static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_type_t type, size_t size, void* target,
     reduct_handle_t valueHandle, const char* key, bool lenient)
 {
+    double number = 0.0;
+    if (type == REDUCT_SCHEMA_TYPE_UINT || type == REDUCT_SCHEMA_TYPE_INT || type == REDUCT_SCHEMA_TYPE_FLOAT)
+    {
+        if (!REDUCT_HANDLE_IS_NUMBER(valueHandle))
+        {
+            if (lenient)
+            {
+                return false;
+            }
+
+            REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected a number for '%s', got %s", key,
+                REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
+        }
+
+        number = REDUCT_HANDLE_TO_NUMBER(valueHandle);
+    }
+
     switch (type)
     {
     case REDUCT_SCHEMA_TYPE_UINT:
@@ -271,16 +286,16 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
         switch (size)
         {
         case 1:
-            *(uint8_t*)target = (uint8_t)reduct_handle_as_int(reduct, valueHandle);
+            *(uint8_t*)target = (uint8_t)(int64_t)number;
             break;
         case 2:
-            *(uint16_t*)target = (uint16_t)reduct_handle_as_int(reduct, valueHandle);
+            *(uint16_t*)target = (uint16_t)(int64_t)number;
             break;
         case 4:
-            *(uint32_t*)target = (uint32_t)reduct_handle_as_int(reduct, valueHandle);
+            *(uint32_t*)target = (uint32_t)(int64_t)number;
             break;
         case 8:
-            *(uint64_t*)target = (uint64_t)reduct_handle_as_int(reduct, valueHandle);
+            *(uint64_t*)target = (uint64_t)(int64_t)number;
             break;
         }
     }
@@ -290,16 +305,16 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
         switch (size)
         {
         case 1:
-            *(int8_t*)target = (int8_t)reduct_handle_as_int(reduct, valueHandle);
+            *(int8_t*)target = (int8_t)(int64_t)number;
             break;
         case 2:
-            *(int16_t*)target = (int16_t)reduct_handle_as_int(reduct, valueHandle);
+            *(int16_t*)target = (int16_t)(int64_t)number;
             break;
         case 4:
-            *(int32_t*)target = (int32_t)reduct_handle_as_int(reduct, valueHandle);
+            *(int32_t*)target = (int32_t)(int64_t)number;
             break;
         case 8:
-            *(int64_t*)target = (int64_t)reduct_handle_as_int(reduct, valueHandle);
+            *(int64_t*)target = (int64_t)(int64_t)number;
             break;
         }
     }
@@ -309,10 +324,10 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
         switch (size)
         {
         case 4:
-            *(float*)target = (float)reduct_handle_as_number(reduct, valueHandle);
+            *(float*)target = (float)number;
             break;
         case 8:
-            *(double*)target = (double)reduct_handle_as_number(reduct, valueHandle);
+            *(double*)target = number;
             break;
         }
     }
@@ -322,11 +337,11 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
         *(bool*)target = REDUCT_HANDLE_IS_TRUTHY(valueHandle);
     }
     break;
-    case REDUCT_SCHEMA_TYPE_STRING:
+    case REDUCT_SCHEMA_TYPE_CSTR:
     {
         const char* string;
         size_t stringLen;
-        reduct_handle_atom_string(reduct, &valueHandle, &string, &stringLen);
+        reduct_handle_string_data(reduct, valueHandle, &string, &stringLen);
         size_t copyLen = (stringLen < size - 1) ? stringLen : size - 1;
         memcpy(target, string, copyLen);
         ((char*)target)[copyLen] = '\0';
@@ -337,23 +352,23 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
         *(reduct_handle_t*)target = valueHandle;
     }
     break;
-    case REDUCT_SCHEMA_TYPE_ATOM:
+    case REDUCT_SCHEMA_TYPE_STRING:
     {
         if (REDUCT_HANDLE_IS_NIL(valueHandle))
         {
-            *(reduct_atom_t**)target = NULL;
+            *(reduct_string_t**)target = NULL;
             break;
         }
-        if (!REDUCT_HANDLE_IS_ATOM_LIKE(valueHandle))
+        if (!REDUCT_HANDLE_IS_STRING(valueHandle))
         {
             if (lenient)
             {
                 return false;
             }
-            REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected an atom handle for '%s', got %s", key,
+            REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected a string for '%s', got %s", key,
                 REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
         }
-        *(reduct_atom_t**)target = reduct_handle_as_atom(reduct, valueHandle);
+        *(reduct_string_t**)target = reduct_handle_as_string(reduct, valueHandle);
     }
     break;
     case REDUCT_SCHEMA_TYPE_LIST:
@@ -369,7 +384,7 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
             {
                 return false;
             }
-            REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected a list handle for '%s', got %s", key,
+            REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected a list for '%s', got %s", key,
                 REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
         }
         *(reduct_list_t**)target = REDUCT_HANDLE_TO_LIST(valueHandle);
@@ -430,7 +445,7 @@ static reduct_handle_t reduct_schema_serialize_primitive(reduct_t* reduct, reduc
     case REDUCT_SCHEMA_TYPE_BOOL:
         return REDUCT_HANDLE_FROM_BOOL(reduct, *(bool*)val);
         break;
-    case REDUCT_SCHEMA_TYPE_STRING:
+    case REDUCT_SCHEMA_TYPE_CSTR:
     {
         return REDUCT_HANDLE_CREATE_STRING(reduct, (char*)val);
     }
@@ -440,10 +455,10 @@ static reduct_handle_t reduct_schema_serialize_primitive(reduct_t* reduct, reduc
         return *(reduct_handle_t*)val;
     }
     break;
-    case REDUCT_SCHEMA_TYPE_ATOM:
+    case REDUCT_SCHEMA_TYPE_STRING:
     {
-        reduct_atom_t* atom = *(reduct_atom_t**)val;
-        return atom != NULL ? REDUCT_HANDLE_FROM_ATOM(atom) : REDUCT_HANDLE_NIL(reduct);
+        reduct_string_t* string = *(reduct_string_t**)val;
+        return string != NULL ? REDUCT_HANDLE_FROM_STRING(string) : REDUCT_HANDLE_NIL(reduct);
     }
     break;
     case REDUCT_SCHEMA_TYPE_LIST:
@@ -476,7 +491,7 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
 
     if (!REDUCT_HANDLE_IS_LIST(listHandle))
     {
-        REDUCT_ERROR_THROW(reduct, "invalid list handle");
+        REDUCT_ERROR_THROW_AT(reduct, listHandle, "expected a list, got %s", REDUCT_HANDLE_GET_TYPE_STRING(listHandle));
     }
 
     const bool strictKeys = (flags & REDUCT_SCHEMA_APPLY_STRICT_KEYS) != 0;
@@ -497,18 +512,18 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
         }
         reduct_handle_t keyHandle = entry->handles[0];
 
-        if (!REDUCT_HANDLE_IS_ATOM(keyHandle))
+        if (!REDUCT_HANDLE_IS_STRING(keyHandle))
         {
             continue;
         }
 
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(keyHandle);
-        reduct_schema_index_t fieldIdx = reduct_schema_lookup_find(&schema->keys, atom);
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(keyHandle);
+        reduct_schema_index_t fieldIdx = reduct_schema_lookup_find(&schema->keys, string);
         if (fieldIdx == REDUCT_SCHEMA_INDEX_NONE)
         {
             if (strictKeys)
             {
-                REDUCT_ERROR_THROW_AT(reduct, list->handles[i], "unknown schema key '%s'", atom->string);
+                REDUCT_ERROR_THROW_AT(reduct, list->handles[i], "unknown schema key '%s'", string->chars);
             }
             continue;
         }
@@ -551,24 +566,24 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
         if (field->type == REDUCT_SCHEMA_TYPE_ENUM)
         {
             reduct_handle_t valueHandle = entry->handles[1];
-            if (!REDUCT_HANDLE_IS_ATOM(valueHandle))
+            if (!REDUCT_HANDLE_IS_STRING(valueHandle))
             {
                 if (strictValues)
                 {
-                    REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected an atom handle for '%s', got %s", field->key,
+                    REDUCT_ERROR_THROW_AT(reduct, valueHandle, "expected a string for '%s', got %s", field->key,
                         REDUCT_HANDLE_GET_TYPE_STRING(valueHandle));
                 }
                 continue;
             }
 
             reduct_schema_index_t entryIdx =
-                reduct_schema_lookup_find(&schema->enums[fieldIdx], REDUCT_HANDLE_TO_ATOM(valueHandle));
+                reduct_schema_lookup_find(&schema->enums[fieldIdx], REDUCT_HANDLE_TO_STRING(valueHandle));
             if (entryIdx == REDUCT_SCHEMA_INDEX_NONE)
             {
                 if (strictValues)
                 {
                     REDUCT_ERROR_THROW_AT(reduct, valueHandle, "invalid value '%s' for '%s'",
-                        REDUCT_HANDLE_TO_ATOM(valueHandle)->string, field->key);
+                        REDUCT_HANDLE_TO_STRING(valueHandle)->chars, field->key);
                 }
                 continue;
             }
@@ -600,10 +615,10 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
 }
 
 REDUCT_API reduct_schema_index_t reduct_schema_find(struct reduct* reduct, reduct_schema_id_t id,
-    reduct_atom_t* keyAtom)
+    reduct_string_t* keyString)
 {
     assert(reduct != NULL);
-    assert(keyAtom != NULL);
+    assert(keyString != NULL);
 
     reduct_rwmutex_read_lock(&reduct->global->schema.mutex);
     if (id >= reduct->global->schema.count || reduct->global->schema.schemas[id] == NULL)
@@ -614,7 +629,7 @@ REDUCT_API reduct_schema_index_t reduct_schema_find(struct reduct* reduct, reduc
     reduct_schema_internal_t* schema = reduct->global->schema.schemas[id];
     reduct_rwmutex_read_unlock(&reduct->global->schema.mutex);
 
-    return reduct_schema_lookup_find(&schema->keys, keyAtom);
+    return reduct_schema_lookup_find(&schema->keys, keyString);
 }
 
 REDUCT_API size_t reduct_schema_get_count(struct reduct* reduct, reduct_schema_id_t id)

@@ -235,9 +235,9 @@ LABEL_C_OP(_label, { \
 LABEL_C_OP(_label, { \
     DECODE_A(); \
     DECODE_B(); \
-    int64_t amount = reduct_handle_as_int(reduct, valC); \
+    int64_t amount = (int64_t)reduct_handle_require_number(reduct, valC); \
     REDUCT_ERROR_ASSERT(reduct, amount >= 0 && amount < REDUCT_HANDLE_NUMBER_WIDTH - 1, _name " shift amount must be 0-%ld, got %ld", (long)(REDUCT_HANDLE_NUMBER_WIDTH - 1), (long)amount); \
-    r[a] = REDUCT_HANDLE_FROM_NUMBER((double)(reduct_handle_as_int(reduct, r[b]) _op amount)); \
+    r[a] = REDUCT_HANDLE_FROM_NUMBER((double)((int64_t)reduct_handle_require_number(reduct, r[b]) _op amount)); \
     DISPATCH(); \
 })
 
@@ -380,10 +380,10 @@ LABEL_C_OP(label_call, {
     }
     if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(reduct, valC)))
     {
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(valC);
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(valC);
 
-        assert(atom->native != NULL);
-        reduct_handle_t res = atom->native(reduct, b, &r[a]);
+        assert(string->native != NULL);
+        reduct_handle_t res = string->native(reduct, b, &r[a]);
 
         UPDATE_STATE();
         r[a] = res;
@@ -424,10 +424,10 @@ LABEL_C_OP(label_tailcall, {
     }
     if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(reduct, valC)))
     {
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(valC);
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(valC);
 
-        assert(atom->native != NULL);
-        reduct_handle_t res = atom->native(reduct, b, &r[a]);
+        assert(string->native != NULL);
+        reduct_handle_t res = string->native(reduct, b, &r[a]);
 
         frame = &reduct->eval.frames[reduct->eval.frameCount - 1];
         reduct->eval.regs[frame->base] = res;
@@ -533,7 +533,7 @@ OP_BITWISE(label_bor, |)
 OP_BITWISE(label_bxor, ^)
 LABEL_C_OP(label_bnot, {
     DECODE_A();
-    int64_t val = reduct_handle_as_int(reduct, valC);
+    int64_t val = (int64_t)reduct_handle_require_number(reduct, valC);
     r[a] = REDUCT_HANDLE_FROM_NUMBER((double)(~val));
     DISPATCH();
 })
@@ -701,10 +701,10 @@ REDUCT_API reduct_handle_t reduct_eval_call(reduct_t* reduct, reduct_handle_t ca
 
     if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(reduct, callable)))
     {
-        reduct_atom_t* atom = REDUCT_HANDLE_TO_ATOM(callable);
+        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(callable);
 
-        assert(atom->native != NULL);
-        return atom->native(reduct, argc, argv);
+        assert(string->native != NULL);
+        return string->native(reduct, argc, argv);
     }
 
     if (REDUCT_HANDLE_IS_NIL(callable))

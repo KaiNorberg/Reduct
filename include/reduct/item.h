@@ -2,7 +2,6 @@
 #define REDUCT_ITEM_H 1
 
 #include <reduct/arena.h>
-#include <reduct/atom.h>
 #include <reduct/closure.h>
 #include <reduct/defs.h>
 #include <reduct/function.h>
@@ -10,6 +9,7 @@
 #include <reduct/list.h>
 #include <reduct/rvsdg.h>
 #include <reduct/site.h>
+#include <reduct/string.h>
 #include <reduct/task.h>
 
 /**
@@ -29,7 +29,7 @@
  */
 typedef uint8_t reduct_item_type_t;
 #define REDUCT_ITEM_TYPE_NONE 0          ///< No type.
-#define REDUCT_ITEM_TYPE_ATOM 1          ///< An atom.
+#define REDUCT_ITEM_TYPE_STRING 1        ///< A string.
 #define REDUCT_ITEM_TYPE_ARENA 2         ///< An arena.
 #define REDUCT_ITEM_TYPE_LIST 3          ///< A list.
 #define REDUCT_ITEM_TYPE_FUNCTION 4      ///< A function.
@@ -63,7 +63,7 @@ typedef struct reduct_item
     reduct_item_type_t type;            ///< The type of the item.
     union {
         uint32_t length;                   ///< Common length for the item. (Stored in the union due to padding rules.)
-        reduct_atom_t atom;                ///< An atom.
+        reduct_string_t string;            ///< A string.
         reduct_arena_t arena;              ///< An arena.
         reduct_list_t list;                ///< A list.
         reduct_function_t function;        ///< A function.
