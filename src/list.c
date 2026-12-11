@@ -100,6 +100,68 @@ REDUCT_API reduct_list_t* reduct_list_new_alist_entries(struct reduct* reduct, s
     return list;
 }
 
+REDUCT_API reduct_handle_t reduct_list_merge(struct reduct* reduct, size_t count, reduct_handle_t* lists)
+{
+    assert(reduct != NULL);
+    assert(lists != NULL || count == 0);
+
+    size_t worstLength = 0;
+    for (size_t i = 0; i < count; i++)
+    {
+        if (!REDUCT_HANDLE_IS_LIST(lists[i]))
+        {
+            continue;
+        }
+        worstLength += REDUCT_HANDLE_TO_LIST(lists[i])->length;
+    }
+
+    REDUCT_SCRATCH_GET(reduct, buf, reduct_handle_t, worstLength);
+    size_t merged = 0;
+
+    for (size_t i = 0; i < count; i++)
+    {
+        if (!REDUCT_HANDLE_IS_LIST(lists[i]))
+        {
+            continue;
+        }
+
+        reduct_list_t* list = REDUCT_HANDLE_TO_LIST(lists[i]);
+        for (size_t j = 0; j < list->length; j++)
+        {
+            if (!REDUCT_HANDLE_IS_LIST(list->handles[j]))
+            {
+                continue;
+            }
+
+            reduct_list_t* pair = REDUCT_HANDLE_TO_LIST(list->handles[j]);
+            if (pair->length < 2)
+            {
+                continue;
+            }
+
+            bool found = false;
+            for (size_t k = 0; k < merged; k++)
+            {
+                reduct_list_t* existingPair = REDUCT_HANDLE_TO_LIST(buf[k]);
+                if (reduct_handle_is_equal(reduct, existingPair->handles[0], pair->handles[0]))
+                {
+                    buf[k] = list->handles[j];
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                buf[merged++] = list->handles[j];
+            }
+        }
+    }
+
+    reduct_handle_t result = REDUCT_HANDLE_CREATE_HANDLES(reduct, merged, buf);
+    REDUCT_SCRATCH_PUT(reduct, buf);
+    return result;
+}
+
 REDUCT_API reduct_list_t* reduct_list_slice(struct reduct* reduct, reduct_list_t* list, size_t start, size_t end)
 {
     assert(reduct != NULL);

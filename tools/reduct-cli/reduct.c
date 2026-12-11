@@ -420,7 +420,7 @@ static int reduct_cli_execute(reduct_t* reduct, const reduct_cli_options_t* opti
     }
     else
     {
-        reduct_stdlib_register(reduct, REDUCT_STDLIB_ALL);
+        reduct_standard_register(reduct, REDUCT_STANDARD_ALL);
 
         reduct_handle_t node = reduct_build(reduct, ast);
         reduct_optimize(reduct, node, options->optimizeFlags);

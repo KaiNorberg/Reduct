@@ -627,7 +627,7 @@ int main(int argc, char **argv)
     reduct_error_t error = REDUCT_ERROR();
     REDUCT_ERROR_TRY(reduct, &error)
     {
-        reduct_stdlib_register(reduct, REDUCT_STDLIB_ALL);
+        reduct_standard_register(reduct, REDUCT_STANDARD_ALL);
 
         reduct_handle_t result = reduct_eval_file(reduct, "my_file.rdt", REDUCT_OPTIMIZE_ALL);
 

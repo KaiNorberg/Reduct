@@ -28,10 +28,29 @@
 #include <sys/stat.h>
 #include <time.h>
 
-REDUCT_API reduct_handle_t reduct_assert(reduct_t* reduct, reduct_handle_t state, reduct_handle_t cond,
-    reduct_handle_t msg)
+#include "standard_internal.h"
+
+#define REDUCT_STANDARD_ASSERT_ARGC_EQ(_reduct, _argc, _count, _name) \
+    REDUCT_ERROR_ASSERT(_reduct, (_argc) == (_count), _name ": expected " #_count " argument(s), got %zu", \
+        (size_t)(_argc))
+
+#define REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(_reduct, _argc, _count, _name) \
+    REDUCT_ERROR_ASSERT(_reduct, (_argc) >= (_count), _name ": expected at least " #_count " argument(s), got %zu", \
+        (size_t)(_argc))
+
+#define REDUCT_STANDARD_ASSERT_ARGC_RANGE(_reduct, _argc, _min, _max, _name) \
+    REDUCT_ERROR_ASSERT(_reduct, (_argc) >= (_min) && (_argc) <= (_max), \
+        _name ": expected " #_min " to " #_max " argument(s), got %zu", (size_t)(_argc))
+
+static reduct_handle_t reduct_standard_assert(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "assert!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t cond = argv[1];
+
+    reduct_handle_t msg = argv[2];
 
     if (!REDUCT_HANDLE_IS_TRUTHY(cond))
     {
@@ -44,9 +63,12 @@ REDUCT_API reduct_handle_t reduct_assert(reduct_t* reduct, reduct_handle_t state
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_throw(reduct_t* reduct, reduct_handle_t msg)
+static reduct_handle_t reduct_standard_throw(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "throw!");
+
+    reduct_handle_t msg = argv[0];
 
     const char* str;
     size_t len;
@@ -56,9 +78,14 @@ REDUCT_API reduct_handle_t reduct_throw(reduct_t* reduct, reduct_handle_t msg)
     return REDUCT_HANDLE_NIL(reduct);
 }
 
-REDUCT_API reduct_handle_t reduct_try(reduct_t* reduct, reduct_handle_t callable, reduct_handle_t catchFn)
+static reduct_handle_t reduct_standard_try(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "try");
+
+    reduct_handle_t callable = argv[0];
+
+    reduct_handle_t catchFn = argv[1];
 
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "try: expected callable, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(callable));
@@ -83,9 +110,9 @@ REDUCT_API reduct_handle_t reduct_try(reduct_t* reduct, reduct_handle_t callable
     return reduct_eval_call(reduct, catchFn, 1, &msg);
 }
 
-#define REDUCT_STANDARD_PARALLEL_MIN 128   
-#define REDUCT_STANDARD_CHUNKS_PER_THREAD 4 
-#define REDUCT_STANDARD_CHUNK_MIN 16        
+#define REDUCT_STANDARD_PARALLEL_MIN 128
+#define REDUCT_STANDARD_CHUNKS_PER_THREAD 4
+#define REDUCT_STANDARD_CHUNK_MIN 16
 
 typedef struct
 {
@@ -213,9 +240,14 @@ static void reduct_standard_find_worker(reduct_t* reduct, void* arg)
     reduct_standard_task_fail(task, &error);
 }
 
-REDUCT_API reduct_handle_t reduct_map(reduct_t* reduct, reduct_handle_t list, reduct_handle_t callable)
+static reduct_handle_t reduct_standard_map(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "map");
+
+    reduct_handle_t list = argv[0];
+    reduct_handle_t callable = argv[1];
+
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "map: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "map: expected callable, got %s",
@@ -295,9 +327,14 @@ REDUCT_API reduct_handle_t reduct_map(reduct_t* reduct, reduct_handle_t list, re
     return mapped;
 }
 
-REDUCT_API reduct_handle_t reduct_filter(reduct_t* reduct, reduct_handle_t list, reduct_handle_t callable)
+static reduct_handle_t reduct_standard_filter(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "filter");
+
+    reduct_handle_t list = argv[0];
+    reduct_handle_t callable = argv[1];
+
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "filter: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "filter: expected callable, got %s",
@@ -380,10 +417,17 @@ REDUCT_API reduct_handle_t reduct_filter(reduct_t* reduct, reduct_handle_t list,
     return REDUCT_HANDLE_FROM_LIST(filtered);
 }
 
-REDUCT_API reduct_handle_t reduct_reduce(reduct_t* reduct, reduct_handle_t list, bool hasInitial,
-    reduct_handle_t initial, reduct_handle_t callable)
+static reduct_handle_t reduct_standard_reduce(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 2, 3, "reduce");
+
+    reduct_handle_t list = argv[0];
+
+    bool hasInitial = argc == 3;
+    reduct_handle_t initial = hasInitial ? argv[1] : REDUCT_HANDLE_NIL(reduct);
+    reduct_handle_t callable = argv[hasInitial ? 2 : 1];
+
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "reduce: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "reduce: expected callable, got %s",
@@ -423,9 +467,14 @@ REDUCT_API reduct_handle_t reduct_reduce(reduct_t* reduct, reduct_handle_t list,
     return accumulator;
 }
 
-REDUCT_API reduct_handle_t reduct_apply(reduct_t* reduct, reduct_handle_t list, reduct_handle_t callable)
+static reduct_handle_t reduct_standard_apply(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "apply");
+
+    reduct_handle_t list = argv[0];
+    reduct_handle_t callable = argv[1];
+
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "apply: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "apply: expected callable, got %s",
@@ -440,7 +489,7 @@ REDUCT_API reduct_handle_t reduct_apply(reduct_t* reduct, reduct_handle_t list, 
     return reduct_eval_call(reduct, callable, sourceList->length, sourceList->handles);
 }
 
-static inline reduct_handle_t reduct_eval_maybe_call(reduct_t* reduct, reduct_handle_t fn, reduct_handle_t arg)
+static inline reduct_handle_t reduct_standard_eval_maybe_call(reduct_t* reduct, reduct_handle_t fn, reduct_handle_t arg)
 {
     if (REDUCT_HANDLE_IS_NIL(fn))
     {
@@ -452,17 +501,19 @@ static inline reduct_handle_t reduct_eval_maybe_call(reduct_t* reduct, reduct_ha
     }
 }
 
-#define REDUCT_ANY_ALL_IMPL(_name, _predicate, _default) \
-    REDUCT_API reduct_handle_t _name(reduct_t* reduct, reduct_handle_t listHandle, reduct_handle_t callable) \
+#define REDUCT_ANY_ALL_IMPL(_label, _name, _predicate, _default) \
+    static reduct_handle_t _name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
     { \
-        assert(reduct != NULL); \
-        REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(listHandle), #_name ": expected list, got %s", \
+        REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 1, 2, _label); \
+        reduct_handle_t listHandle = argv[0]; \
+        reduct_handle_t callable = argc == 2 ? argv[1] : REDUCT_HANDLE_NIL(reduct); \
+        REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(listHandle), _label ": expected list, got %s", \
             REDUCT_HANDLE_GET_TYPE_STRING(listHandle)); \
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(listHandle); \
         reduct_handle_t fn = callable; \
         for (size_t i = 0; i < list->length; i++) \
         { \
-            reduct_handle_t result = reduct_eval_maybe_call(reduct, fn, list->handles[i]); \
+            reduct_handle_t result = reduct_standard_eval_maybe_call(reduct, fn, list->handles[i]); \
             if (_predicate) \
             { \
                 return REDUCT_HANDLE_FROM_BOOL(reduct, !(_default)); \
@@ -471,11 +522,11 @@ static inline reduct_handle_t reduct_eval_maybe_call(reduct_t* reduct, reduct_ha
         return REDUCT_HANDLE_FROM_BOOL(reduct, (_default)); \
     }
 
-REDUCT_ANY_ALL_IMPL(reduct_any, REDUCT_HANDLE_IS_TRUTHY(result), false)
-REDUCT_ANY_ALL_IMPL(reduct_all, !REDUCT_HANDLE_IS_TRUTHY(result), true)
+REDUCT_ANY_ALL_IMPL("any?", reduct_standard_any, REDUCT_HANDLE_IS_TRUTHY(result), false)
+REDUCT_ANY_ALL_IMPL("all?", reduct_standard_all, !REDUCT_HANDLE_IS_TRUTHY(result), true)
 
-static void reduct_sort_merge(reduct_t* reduct, reduct_handle_t callable, reduct_handle_t* a, size_t left, size_t right,
-    size_t end, reduct_handle_t* b)
+static void reduct_standard_sort_merge(reduct_t* reduct, reduct_handle_t callable, reduct_handle_t* a, size_t left,
+    size_t right, size_t end, reduct_handle_t* b)
 {
     size_t i = left;
     size_t j = right;
@@ -523,9 +574,14 @@ static void reduct_sort_merge(reduct_t* reduct, reduct_handle_t callable, reduct
     }
 }
 
-REDUCT_API reduct_handle_t reduct_sort(reduct_t* reduct, reduct_handle_t list, reduct_handle_t callable)
+static reduct_handle_t reduct_standard_sort(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 1, 2, "sort");
+
+    reduct_handle_t list = argv[0];
+
+    reduct_handle_t callable = argc == 2 ? argv[1] : REDUCT_HANDLE_NIL(reduct);
 
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "sort: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
@@ -554,7 +610,7 @@ REDUCT_API reduct_handle_t reduct_sort(reduct_t* reduct, reduct_handle_t list, r
             size_t left = i;
             size_t right = REDUCT_MIN(i + width, len);
             size_t end = REDUCT_MIN(i + 2 * width, len);
-            reduct_sort_merge(reduct, callable, src, left, right, end, dst);
+            reduct_standard_sort_merge(reduct, callable, src, left, right, end, dst);
         }
         reduct_handle_t* temp = src;
         src = dst;
@@ -570,7 +626,8 @@ REDUCT_API reduct_handle_t reduct_sort(reduct_t* reduct, reduct_handle_t list, r
 
 #define REDUCT_STANDARD_INDEX_MAX ((int64_t)UINT32_MAX)
 
-static inline bool reduct_handle_resolve_index(reduct_t* reduct, reduct_handle_t index, size_t length, size_t* outIndex)
+static inline bool reduct_standard_handle_resolve_index(reduct_t* reduct, reduct_handle_t index, size_t length,
+    size_t* outIndex)
 {
     double value = reduct_handle_require_number(reduct, index);
 
@@ -596,12 +653,12 @@ static inline bool reduct_handle_resolve_index(reduct_t* reduct, reduct_handle_t
     return true;
 }
 
-static inline size_t reduct_sequence_clamp_index(reduct_t* reduct, reduct_handle_t index, size_t length,
+static inline size_t reduct_standard_sequence_clamp_index(reduct_t* reduct, reduct_handle_t index, size_t length,
     size_t fallback)
 {
     size_t resolved = 0;
 
-    if (!reduct_handle_resolve_index(reduct, index, length, &resolved))
+    if (!reduct_standard_handle_resolve_index(reduct, index, length, &resolved))
     {
         return fallback;
     }
@@ -609,15 +666,17 @@ static inline size_t reduct_sequence_clamp_index(reduct_t* reduct, reduct_handle
     return REDUCT_MIN(resolved, length);
 }
 
-static inline void reduct_sequence_normalize_range(reduct_t* reduct, reduct_handle_t startHandle,
+static inline void reduct_standard_sequence_normalize_range(reduct_t* reduct, reduct_handle_t startHandle,
     reduct_handle_t endHandle, size_t length, size_t* outStart, size_t* outEnd)
 {
-    *outStart = reduct_sequence_clamp_index(reduct, startHandle, length, 0);
-    *outEnd = REDUCT_HANDLE_IS_NIL(endHandle) ? length : reduct_sequence_clamp_index(reduct, endHandle, length, length);
+    *outStart = reduct_standard_sequence_clamp_index(reduct, startHandle, length, 0);
+    *outEnd = REDUCT_HANDLE_IS_NIL(endHandle) ? length
+                                              : reduct_standard_sequence_clamp_index(reduct, endHandle, length, length);
 }
 
-REDUCT_API reduct_handle_t reduct_len(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_len(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "len");
     assert(reduct != NULL);
     assert(argv != NULL || argc == 0);
 
@@ -629,47 +688,9 @@ REDUCT_API reduct_handle_t reduct_len(reduct_t* reduct, size_t argc, reduct_hand
     return REDUCT_HANDLE_FROM_NUMBER((double)total);
 }
 
-REDUCT_API reduct_handle_t reduct_range(struct reduct* reduct, reduct_handle_t start, reduct_handle_t end,
-    reduct_handle_t step)
+static reduct_handle_t reduct_standard_concat(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    assert(reduct != NULL);
-
-    int64_t startVal = (int64_t)reduct_handle_require_number(reduct, start);
-    int64_t endVal = (int64_t)reduct_handle_require_number(reduct, end);
-    int64_t stepVal = REDUCT_HANDLE_IS_NIL(step) ? 1 : (int64_t)reduct_handle_require_number(reduct, step);
-
-    REDUCT_ERROR_ASSERT(reduct, stepVal != 0, "range: step must not be zero");
-
-    size_t count = 0;
-    if (stepVal > 0)
-    {
-        if (endVal > startVal)
-        {
-            count = (size_t)((endVal - startVal + stepVal - 1) / stepVal);
-        }
-    }
-    else
-    {
-        if (startVal > endVal)
-        {
-            count = (size_t)((startVal - endVal - stepVal - 1) / -stepVal);
-        }
-    }
-
-    reduct_list_t* list = reduct_list_new(reduct, count);
-
-    int64_t current = startVal;
-    for (size_t i = 0; i < count; i++)
-    {
-        list->handles[i] = REDUCT_HANDLE_FROM_NUMBER((double)current);
-        current += stepVal;
-    }
-
-    return REDUCT_HANDLE_FROM_LIST(list);
-}
-
-REDUCT_API reduct_handle_t reduct_concat(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
-{
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "concat");
     assert(reduct != NULL);
     assert(argv != NULL || argc == 0);
 
@@ -770,8 +791,9 @@ REDUCT_API reduct_handle_t reduct_concat(reduct_t* reduct, size_t argc, reduct_h
     return REDUCT_HANDLE_FROM_STRING(result);
 }
 
-REDUCT_API reduct_handle_t reduct_append(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_append(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "append");
     assert(reduct != NULL);
     assert(argv != NULL || argc == 0);
 
@@ -806,8 +828,9 @@ REDUCT_API reduct_handle_t reduct_append(reduct_t* reduct, size_t argc, reduct_h
     return REDUCT_HANDLE_FROM_LIST(newList);
 }
 
-REDUCT_API reduct_handle_t reduct_prepend(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_prepend(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "prepend");
     assert(reduct != NULL);
     assert(argv != NULL || argc == 0);
 
@@ -841,7 +864,7 @@ REDUCT_API reduct_handle_t reduct_prepend(reduct_t* reduct, size_t argc, reduct_
     return REDUCT_HANDLE_FROM_LIST(newList);
 }
 
-static inline reduct_handle_t reduct_sequence_edge(reduct_t* reduct, reduct_handle_t handle, bool first)
+static inline reduct_handle_t reduct_standard_sequence_edge(reduct_t* reduct, reduct_handle_t handle, bool first)
 {
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
@@ -870,23 +893,31 @@ static inline reduct_handle_t reduct_sequence_edge(reduct_t* reduct, reduct_hand
     return REDUCT_HANDLE_NIL(reduct);
 }
 
-REDUCT_API reduct_handle_t reduct_first(reduct_t* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_first(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "first");
+
+    reduct_handle_t handle = argv[0];
+
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
         "first: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
-    return reduct_sequence_edge(reduct, handle, true);
+    return reduct_standard_sequence_edge(reduct, handle, true);
 }
 
-REDUCT_API reduct_handle_t reduct_last(reduct_t* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_last(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "last");
+
+    reduct_handle_t handle = argv[0];
+
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
         "last: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
-    return reduct_sequence_edge(reduct, handle, false);
+    return reduct_standard_sequence_edge(reduct, handle, false);
 }
 
-static inline reduct_handle_t reduct_sequence_trim(reduct_t* reduct, reduct_handle_t handle, bool rest)
+static inline reduct_handle_t reduct_standard_sequence_trim(reduct_t* reduct, reduct_handle_t handle, bool rest)
 {
     reduct_item_t* item = reduct_handle_as_item(reduct, handle);
 
@@ -913,32 +944,45 @@ static inline reduct_handle_t reduct_sequence_trim(reduct_t* reduct, reduct_hand
     }
 }
 
-REDUCT_API reduct_handle_t reduct_rest(reduct_t* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_rest(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "rest");
+
+    reduct_handle_t handle = argv[0];
+
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
         "rest: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
-    return reduct_sequence_trim(reduct, handle, true);
+    return reduct_standard_sequence_trim(reduct, handle, true);
 }
 
-REDUCT_API reduct_handle_t reduct_init(reduct_t* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_init(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "init");
+
+    reduct_handle_t handle = argv[0];
+
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
         "init: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
-    return reduct_sequence_trim(reduct, handle, false);
+    return reduct_standard_sequence_trim(reduct, handle, false);
 }
 
-REDUCT_API reduct_handle_t reduct_nth(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t index,
-    reduct_handle_t defaultVal)
+reduct_handle_t reduct_standard_nth(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 2, 3, "nth");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t index = argv[1];
+
+    reduct_handle_t defaultVal = argc == 3 ? argv[2] : REDUCT_HANDLE_NIL(reduct);
 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
         size_t n = 0;
-        if (!reduct_handle_resolve_index(reduct, index, list->length, &n) || n >= list->length)
+        if (!reduct_standard_handle_resolve_index(reduct, index, list->length, &n) || n >= list->length)
         {
             return defaultVal;
         }
@@ -950,7 +994,7 @@ REDUCT_API reduct_handle_t reduct_nth(reduct_t* reduct, reduct_handle_t handle, 
     {
         reduct_string_t* string = reduct_handle_as_string(reduct, handle);
         size_t n = 0;
-        if (!reduct_handle_resolve_index(reduct, index, string->length, &n) || n >= string->length)
+        if (!reduct_standard_handle_resolve_index(reduct, index, string->length, &n) || n >= string->length)
         {
             return defaultVal;
         }
@@ -961,17 +1005,23 @@ REDUCT_API reduct_handle_t reduct_nth(reduct_t* reduct, reduct_handle_t handle, 
     REDUCT_ERROR_THROW(reduct, "nth: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
-REDUCT_API reduct_handle_t reduct_assoc(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t index,
-    reduct_handle_t value, reduct_handle_t fillVal)
+static reduct_handle_t reduct_standard_assoc(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 3, 4, "assoc");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t index = argv[1];
+    reduct_handle_t value = argv[2];
+
+    reduct_handle_t fillVal = argc == 4 ? argv[3] : REDUCT_HANDLE_NIL(reduct);
 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
         size_t n = 0;
 
-        if (!reduct_handle_resolve_index(reduct, index, list->length, &n))
+        if (!reduct_standard_handle_resolve_index(reduct, index, list->length, &n))
         {
             REDUCT_ERROR_THROW(reduct, "assoc: index is out of range");
         }
@@ -1002,7 +1052,7 @@ REDUCT_API reduct_handle_t reduct_assoc(reduct_t* reduct, reduct_handle_t handle
         reduct_string_t* string = reduct_handle_as_string(reduct, handle);
         size_t n = 0;
 
-        if (!reduct_handle_resolve_index(reduct, index, string->length, &n))
+        if (!reduct_standard_handle_resolve_index(reduct, index, string->length, &n))
         {
             REDUCT_ERROR_THROW(reduct, "assoc: index is out of range");
         }
@@ -1063,15 +1113,20 @@ REDUCT_API reduct_handle_t reduct_assoc(reduct_t* reduct, reduct_handle_t handle
     REDUCT_ERROR_THROW(reduct, "assoc: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
-REDUCT_API reduct_handle_t reduct_dissoc(struct reduct* reduct, reduct_handle_t handle, reduct_handle_t index)
+static reduct_handle_t reduct_standard_dissoc(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "dissoc");
+
+    reduct_handle_t handle = argv[0];
+
+    reduct_handle_t index = argv[1];
 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
         size_t n = 0;
-        if (!reduct_handle_resolve_index(reduct, index, list->length, &n) || n >= list->length)
+        if (!reduct_standard_handle_resolve_index(reduct, index, list->length, &n) || n >= list->length)
         {
             return handle;
         }
@@ -1092,7 +1147,7 @@ REDUCT_API reduct_handle_t reduct_dissoc(struct reduct* reduct, reduct_handle_t 
     {
         reduct_string_t* string = reduct_handle_as_string(reduct, handle);
         size_t n = 0;
-        if (!reduct_handle_resolve_index(reduct, index, string->length, &n) || n >= string->length)
+        if (!reduct_standard_handle_resolve_index(reduct, index, string->length, &n) || n >= string->length)
         {
             return handle;
         }
@@ -1116,19 +1171,32 @@ REDUCT_API reduct_handle_t reduct_dissoc(struct reduct* reduct, reduct_handle_t 
     REDUCT_ERROR_THROW(reduct, "dissoc: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
-REDUCT_API reduct_handle_t reduct_update(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t index,
-    reduct_handle_t callable, reduct_handle_t fillVal)
+static reduct_handle_t reduct_standard_update(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 3, 4, "update");
 
-    reduct_handle_t currentVal = reduct_nth(reduct, handle, index, fillVal);
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t index = argv[1];
+    reduct_handle_t callable = argv[2];
+
+    reduct_handle_t fillVal = argc == 4 ? argv[3] : REDUCT_HANDLE_NIL(reduct);
+
+    reduct_handle_t nthArgs[3] = {handle, index, fillVal};
+    reduct_handle_t currentVal = reduct_standard_nth(reduct, 3, nthArgs);
     reduct_handle_t newVal = reduct_eval_call(reduct, callable, 1, &currentVal);
-    return reduct_assoc(reduct, handle, index, newVal, fillVal);
+    reduct_handle_t assocArgs[4] = {handle, index, newVal, fillVal};
+    return reduct_standard_assoc(reduct, 4, assocArgs);
 }
 
-REDUCT_API reduct_handle_t reduct_index_of(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t target)
+static reduct_handle_t reduct_standard_index_of(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "index-of");
+
+    reduct_handle_t handle = argv[0];
+
+    reduct_handle_t target = argv[1];
 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
@@ -1174,9 +1242,12 @@ REDUCT_API reduct_handle_t reduct_index_of(reduct_t* reduct, reduct_handle_t han
     REDUCT_ERROR_THROW(reduct, "index-of: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
-REDUCT_API reduct_handle_t reduct_reverse(reduct_t* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_reverse(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "reverse");
+
+    reduct_handle_t handle = argv[0];
 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
@@ -1214,17 +1285,22 @@ REDUCT_API reduct_handle_t reduct_reverse(reduct_t* reduct, reduct_handle_t hand
     REDUCT_ERROR_THROW(reduct, "reverse: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
-REDUCT_API reduct_handle_t reduct_slice(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t start,
-    reduct_handle_t end)
+static reduct_handle_t reduct_standard_slice(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 2, 3, "slice");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t start = argv[1];
+
+    reduct_handle_t end = argc == 3 ? argv[2] : REDUCT_HANDLE_NIL(reduct);
 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
         reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
         size_t startVal;
         size_t endVal;
-        reduct_sequence_normalize_range(reduct, start, end, list->length, &startVal, &endVal);
+        reduct_standard_sequence_normalize_range(reduct, start, end, list->length, &startVal, &endVal);
         if (startVal >= endVal)
         {
             return REDUCT_HANDLE_NIL(reduct);
@@ -1237,7 +1313,7 @@ REDUCT_API reduct_handle_t reduct_slice(reduct_t* reduct, reduct_handle_t handle
         reduct_string_t* string = reduct_handle_as_string(reduct, handle);
         size_t startVal;
         size_t endVal;
-        reduct_sequence_normalize_range(reduct, start, end, string->length, &startVal, &endVal);
+        reduct_standard_sequence_normalize_range(reduct, start, end, string->length, &startVal, &endVal);
         if (startVal >= endVal)
         {
             return REDUCT_HANDLE_NIL(reduct);
@@ -1248,7 +1324,7 @@ REDUCT_API reduct_handle_t reduct_slice(reduct_t* reduct, reduct_handle_t handle
     REDUCT_ERROR_THROW(reduct, "slice: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
-static void reduct_flatten_impl(reduct_t* reduct, reduct_handle_t handle, int64_t depth, reduct_handle_t** buf,
+static void reduct_standard_flatten_impl(reduct_t* reduct, reduct_handle_t handle, int64_t depth, reduct_handle_t** buf,
     size_t* count, size_t* capacity)
 {
     if (depth == 0 || !REDUCT_HANDLE_IS_LIST(handle))
@@ -1265,13 +1341,18 @@ static void reduct_flatten_impl(reduct_t* reduct, reduct_handle_t handle, int64_
     reduct_list_t* list = REDUCT_HANDLE_TO_LIST(handle);
     for (size_t i = 0; i < list->length; i++)
     {
-        reduct_flatten_impl(reduct, list->handles[i], depth - 1, buf, count, capacity);
+        reduct_standard_flatten_impl(reduct, list->handles[i], depth - 1, buf, count, capacity);
     }
 }
 
-REDUCT_API reduct_handle_t reduct_flatten(struct reduct* reduct, reduct_handle_t handle, reduct_handle_t depth)
+static reduct_handle_t reduct_standard_flatten(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 1, 2, "flatten");
+
+    reduct_handle_t handle = argv[0];
+
+    reduct_handle_t depth = argc == 2 ? argv[1] : REDUCT_HANDLE_NIL(reduct);
 
     if (!REDUCT_HANDLE_IS_LIST(handle))
     {
@@ -1293,7 +1374,7 @@ REDUCT_API reduct_handle_t reduct_flatten(struct reduct* reduct, reduct_handle_t
     size_t capacity = 16;
     REDUCT_SCRATCH_GET(reduct, buf, reduct_handle_t, capacity);
 
-    reduct_flatten_impl(reduct, handle, depthVal, &buf, &count, &capacity);
+    reduct_standard_flatten_impl(reduct, handle, depthVal, &buf, &count, &capacity);
 
     reduct_list_t* result = reduct_list_new_handles(reduct, count, buf);
     REDUCT_SCRATCH_PUT(reduct, buf);
@@ -1301,17 +1382,28 @@ REDUCT_API reduct_handle_t reduct_flatten(struct reduct* reduct, reduct_handle_t
     return REDUCT_HANDLE_FROM_LIST(result);
 }
 
-REDUCT_API reduct_handle_t reduct_contains(struct reduct* reduct, reduct_handle_t handle, reduct_handle_t target)
+static reduct_handle_t reduct_standard_contains(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
-    reduct_handle_t index = reduct_index_of(reduct, handle, target);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "contains?");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t target = argv[1];
+
+    reduct_handle_t indexOfArgs[2] = {handle, target};
+    reduct_handle_t index = reduct_standard_index_of(reduct, 2, indexOfArgs);
     return REDUCT_HANDLE_FROM_BOOL(reduct, !REDUCT_HANDLE_IS_NIL(index));
 }
 
-REDUCT_API reduct_handle_t reduct_replace(struct reduct* reduct, reduct_handle_t handle, reduct_handle_t oldVal,
-    reduct_handle_t newVal)
+static reduct_handle_t reduct_standard_replace(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "replace");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t oldVal = argv[1];
+
+    reduct_handle_t newVal = argv[2];
 
     if (REDUCT_HANDLE_IS_LIST(handle))
     {
@@ -1396,9 +1488,13 @@ REDUCT_API reduct_handle_t reduct_replace(struct reduct* reduct, reduct_handle_t
     REDUCT_ERROR_THROW(reduct, "replace: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
 }
 
-REDUCT_API reduct_handle_t reduct_unique(struct reduct* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_unique(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "unique");
+
+    reduct_handle_t handle = argv[0];
+
     if (!REDUCT_HANDLE_IS_LIST(handle))
     {
         return handle;
@@ -1432,9 +1528,14 @@ REDUCT_API reduct_handle_t reduct_unique(struct reduct* reduct, reduct_handle_t 
     return result;
 }
 
-REDUCT_API reduct_handle_t reduct_chunk(struct reduct* reduct, reduct_handle_t handle, reduct_handle_t size)
+static reduct_handle_t reduct_standard_chunk(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "chunk");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t size = argv[1];
+
     if (!REDUCT_HANDLE_IS_LIST(handle))
     {
         return handle;
@@ -1459,9 +1560,14 @@ REDUCT_API reduct_handle_t reduct_chunk(struct reduct* reduct, reduct_handle_t h
     return REDUCT_HANDLE_FROM_LIST(result);
 }
 
-REDUCT_API reduct_handle_t reduct_find(struct reduct* reduct, reduct_handle_t handle, reduct_handle_t callable)
+static reduct_handle_t reduct_standard_find(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "find");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t callable = argv[1];
+
     if (!REDUCT_HANDLE_IS_LIST(handle))
     {
         return REDUCT_HANDLE_NIL(reduct);
@@ -1527,7 +1633,7 @@ REDUCT_API reduct_handle_t reduct_find(struct reduct* reduct, reduct_handle_t ha
     return found;
 }
 
-static reduct_string_t* reduct_alist_key(reduct_t* reduct, reduct_handle_t key)
+static reduct_string_t* reduct_standard_alist_key(reduct_t* reduct, reduct_handle_t key)
 {
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_STRING(key), "association list key must be a string, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(key));
@@ -1535,9 +1641,9 @@ static reduct_string_t* reduct_alist_key(reduct_t* reduct, reduct_handle_t key)
     return reduct_string_ensure_interned(reduct, REDUCT_HANDLE_TO_STRING(key));
 }
 
-REDUCT_API reduct_handle_t reduct_list_find_entry(reduct_t* reduct, reduct_list_t* list, reduct_handle_t key)
+static reduct_handle_t reduct_standard_list_find_entry(reduct_t* reduct, reduct_list_t* list, reduct_handle_t key)
 {
-    reduct_string_t* internedKey = reduct_alist_key(reduct, key);
+    reduct_string_t* internedKey = reduct_standard_alist_key(reduct, key);
 
     for (size_t i = 0; i < list->length; i++)
     {
@@ -1568,9 +1674,9 @@ REDUCT_API reduct_handle_t reduct_list_find_entry(reduct_t* reduct, reduct_list_
     return REDUCT_HANDLE_NIL(reduct);
 }
 
-static inline reduct_list_t* reduct_find_pair(reduct_t* reduct, reduct_list_t* list, reduct_handle_t key)
+static inline reduct_list_t* reduct_standard_find_pair(reduct_t* reduct, reduct_list_t* list, reduct_handle_t key)
 {
-    reduct_handle_t entry = reduct_list_find_entry(reduct, list, key);
+    reduct_handle_t entry = reduct_standard_list_find_entry(reduct, list, key);
     if (REDUCT_HANDLE_IS_NIL(entry))
     {
         return NULL;
@@ -1581,10 +1687,10 @@ static inline reduct_list_t* reduct_find_pair(reduct_t* reduct, reduct_list_t* l
     return pair->length >= 2 ? pair : NULL;
 }
 
-static reduct_handle_t reduct_alist_assoc(reduct_t* reduct, reduct_handle_t listHandle, reduct_handle_t key,
+static reduct_handle_t reduct_standard_alist_assoc(reduct_t* reduct, reduct_handle_t listHandle, reduct_handle_t key,
     reduct_handle_t val)
 {
-    reduct_string_t* internedKey = reduct_alist_key(reduct, key);
+    reduct_string_t* internedKey = reduct_standard_alist_key(reduct, key);
 
     if (!REDUCT_HANDLE_IS_LIST(listHandle))
     {
@@ -1632,10 +1738,15 @@ static reduct_handle_t reduct_alist_assoc(reduct_t* reduct, reduct_handle_t list
     return REDUCT_HANDLE_FROM_LIST(reduct_list_append(reduct, list, REDUCT_HANDLE_FROM_LIST(newPair)));
 }
 
-REDUCT_API reduct_handle_t reduct_get_in(reduct_t* reduct, reduct_handle_t list, reduct_handle_t path,
-    reduct_handle_t defaultVal)
+reduct_handle_t reduct_standard_get_in(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 2, 3, "get-in");
+
+    reduct_handle_t list = argv[0];
+    reduct_handle_t path = argv[1];
+    reduct_handle_t defaultVal = argc == 3 ? argv[2] : REDUCT_HANDLE_NIL(reduct);
     reduct_handle_t current = list;
+
     if (REDUCT_LIKELY(!REDUCT_HANDLE_IS_LIST(path)))
     {
         if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_LIST(current)))
@@ -1643,7 +1754,7 @@ REDUCT_API reduct_handle_t reduct_get_in(reduct_t* reduct, reduct_handle_t list,
             return defaultVal;
         }
 
-        reduct_list_t* pair = reduct_find_pair(reduct, REDUCT_HANDLE_TO_LIST(current), path);
+        reduct_list_t* pair = reduct_standard_find_pair(reduct, REDUCT_HANDLE_TO_LIST(current), path);
         if (REDUCT_UNLIKELY(pair == NULL))
         {
             return defaultVal;
@@ -1660,7 +1771,7 @@ REDUCT_API reduct_handle_t reduct_get_in(reduct_t* reduct, reduct_handle_t list,
             return defaultVal;
         }
 
-        reduct_list_t* pair = reduct_find_pair(reduct, REDUCT_HANDLE_TO_LIST(current), pathList->handles[i]);
+        reduct_list_t* pair = reduct_standard_find_pair(reduct, REDUCT_HANDLE_TO_LIST(current), pathList->handles[i]);
         if (REDUCT_UNLIKELY(pair == NULL))
         {
             return defaultVal;
@@ -1672,10 +1783,14 @@ REDUCT_API reduct_handle_t reduct_get_in(reduct_t* reduct, reduct_handle_t list,
     return current;
 }
 
-REDUCT_API reduct_handle_t reduct_assoc_in(reduct_t* reduct, reduct_handle_t list, reduct_handle_t path,
-    reduct_handle_t val)
+reduct_handle_t reduct_standard_assoc_in(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "assoc-in");
+
+    reduct_handle_t list = argv[0];
+    reduct_handle_t path = argv[1];
+
+    reduct_handle_t val = argv[2];
 
     if (REDUCT_HANDLE_IS_NIL(path))
     {
@@ -1705,20 +1820,25 @@ REDUCT_API reduct_handle_t reduct_assoc_in(reduct_t* reduct, reduct_handle_t lis
     reduct_handle_t sub = REDUCT_HANDLE_NIL(reduct);
     if (REDUCT_HANDLE_IS_LIST(list))
     {
-        reduct_list_t* pair = reduct_find_pair(reduct, REDUCT_HANDLE_TO_LIST(list), key);
+        reduct_list_t* pair = reduct_standard_find_pair(reduct, REDUCT_HANDLE_TO_LIST(list), key);
         if (pair != NULL)
         {
             sub = pair->handles[1];
         }
     }
 
-    reduct_handle_t newVal = reduct_assoc_in(reduct, sub, rest, val);
-    return reduct_alist_assoc(reduct, list, key, newVal);
+    reduct_handle_t assocInArgs[3] = {sub, rest, val};
+    reduct_handle_t newVal = reduct_standard_assoc_in(reduct, 3, assocInArgs);
+    return reduct_standard_alist_assoc(reduct, list, key, newVal);
 }
 
-REDUCT_API reduct_handle_t reduct_dissoc_in(reduct_t* reduct, reduct_handle_t list, reduct_handle_t path)
+reduct_handle_t reduct_standard_dissoc_in(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "dissoc-in");
+
+    reduct_handle_t list = argv[0];
+
+    reduct_handle_t path = argv[1];
 
     if (REDUCT_HANDLE_IS_NIL(path) || !REDUCT_HANDLE_IS_LIST(list))
     {
@@ -1749,7 +1869,7 @@ REDUCT_API reduct_handle_t reduct_dissoc_in(reduct_t* reduct, reduct_handle_t li
 
     if (REDUCT_HANDLE_IS_NIL(rest))
     {
-        reduct_string_t* internedKey = reduct_alist_key(reduct, key);
+        reduct_string_t* internedKey = reduct_standard_alist_key(reduct, key);
         for (uint32_t i = 0; i < l->length; i++)
         {
             if (!REDUCT_HANDLE_IS_LIST(l->handles[i]))
@@ -1780,31 +1900,38 @@ REDUCT_API reduct_handle_t reduct_dissoc_in(reduct_t* reduct, reduct_handle_t li
     }
     else
     {
-        reduct_list_t* pair = reduct_find_pair(reduct, l, key);
+        reduct_list_t* pair = reduct_standard_find_pair(reduct, l, key);
         if (pair == NULL)
         {
             return list;
         }
 
-        reduct_handle_t newVal = reduct_dissoc_in(reduct, pair->handles[1], rest);
+        reduct_handle_t dissocInArgs[2] = {pair->handles[1], rest};
+        reduct_handle_t newVal = reduct_standard_dissoc_in(reduct, 2, dissocInArgs);
         if (newVal._value == pair->handles[1]._value)
         {
             return list;
         }
-        return reduct_alist_assoc(reduct, list, key, newVal);
+        return reduct_standard_alist_assoc(reduct, list, key, newVal);
     }
 }
 
-REDUCT_API reduct_handle_t reduct_update_in(reduct_t* reduct, reduct_handle_t list, reduct_handle_t path,
-    reduct_handle_t callable)
+reduct_handle_t reduct_standard_update_in(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    assert(reduct != NULL);
-    reduct_handle_t currentVal = reduct_get_in(reduct, list, path, REDUCT_HANDLE_NIL(reduct));
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "update-in");
+
+    reduct_handle_t list = argv[0];
+    reduct_handle_t path = argv[1];
+    reduct_handle_t callable = argv[2];
+
+    reduct_handle_t getInArgs[2] = {list, path};
+    reduct_handle_t currentVal = reduct_standard_get_in(reduct, 2, getInArgs);
     reduct_handle_t newVal = reduct_eval_call(reduct, callable, 1, &currentVal);
-    return reduct_assoc_in(reduct, list, path, newVal);
+    reduct_handle_t assocInArgs[3] = {list, path, newVal};
+    return reduct_standard_assoc_in(reduct, 3, assocInArgs);
 }
 
-static inline reduct_handle_t reduct_list_project(reduct_t* reduct, reduct_handle_t list, size_t index,
+static inline reduct_handle_t reduct_standard_list_project(reduct_t* reduct, reduct_handle_t list, size_t index,
     const char* name)
 {
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "%s: expected list, got %s", name,
@@ -1832,82 +1959,34 @@ static inline reduct_handle_t reduct_list_project(reduct_t* reduct, reduct_handl
     return REDUCT_HANDLE_FROM_LIST(resultList);
 }
 
-REDUCT_API reduct_handle_t reduct_keys(reduct_t* reduct, reduct_handle_t listHandle)
+reduct_handle_t reduct_standard_keys(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    assert(reduct != NULL);
-    return reduct_list_project(reduct, listHandle, 0, "keys");
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "keys");
+
+    reduct_handle_t listHandle = argv[0];
+
+    return reduct_standard_list_project(reduct, listHandle, 0, "keys");
 }
 
-REDUCT_API reduct_handle_t reduct_values(reduct_t* reduct, reduct_handle_t listHandle)
+static reduct_handle_t reduct_standard_values(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
-    return reduct_list_project(reduct, listHandle, 1, "values");
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "values");
+
+    reduct_handle_t listHandle = argv[0];
+
+    return reduct_standard_list_project(reduct, listHandle, 1, "values");
 }
 
-REDUCT_API reduct_handle_t reduct_merge(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+reduct_handle_t reduct_standard_merge(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    assert(reduct != NULL);
-    assert(argv != NULL || argc == 0);
-
-    size_t worstLength = 0;
-    for (size_t i = 0; i < argc; i++)
-    {
-        if (!REDUCT_HANDLE_IS_LIST(argv[i]))
-        {
-            continue;
-        }
-        worstLength += REDUCT_HANDLE_TO_LIST(argv[i])->length;
-    }
-
-    REDUCT_SCRATCH_GET(reduct, buf, reduct_handle_t, worstLength);
-    size_t count = 0;
-
-    for (size_t i = 0; i < argc; i++)
-    {
-        if (!REDUCT_HANDLE_IS_LIST(argv[i]))
-        {
-            continue;
-        }
-
-        reduct_list_t* list = REDUCT_HANDLE_TO_LIST(argv[i]);
-        for (size_t j = 0; j < list->length; j++)
-        {
-            if (!REDUCT_HANDLE_IS_LIST(list->handles[j]))
-            {
-                continue;
-            }
-
-            reduct_list_t* pair = REDUCT_HANDLE_TO_LIST(list->handles[j]);
-            if (pair->length < 2)
-            {
-                continue;
-            }
-
-            bool found = false;
-            for (size_t k = 0; k < count; k++)
-            {
-                reduct_list_t* existingPair = REDUCT_HANDLE_TO_LIST(buf[k]);
-                if (reduct_handle_is_equal(reduct, existingPair->handles[0], pair->handles[0]))
-                {
-                    buf[k] = list->handles[j];
-                    found = true;
-                    break;
-                }
-            }
-            if (!found)
-            {
-                buf[count++] = list->handles[j];
-            }
-        }
-    }
-
-    reduct_handle_t result = REDUCT_HANDLE_CREATE_HANDLES(reduct, count, buf);
-    REDUCT_SCRATCH_PUT(reduct, buf);
-    return result;
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "merge");
+    return reduct_list_merge(reduct, argc, argv);
 }
 
-REDUCT_API reduct_handle_t reduct_explode(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_explode(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "explode");
     assert(reduct != NULL);
     assert(argv != NULL || argc == 0);
 
@@ -1933,8 +2012,9 @@ REDUCT_API reduct_handle_t reduct_explode(reduct_t* reduct, size_t argc, reduct_
     return REDUCT_HANDLE_FROM_LIST(list);
 }
 
-REDUCT_API reduct_handle_t reduct_implode(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_implode(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "implode");
     assert(reduct != NULL);
     assert(argv != NULL || argc == 0);
 
@@ -1968,9 +2048,14 @@ REDUCT_API reduct_handle_t reduct_implode(reduct_t* reduct, size_t argc, reduct_
     return REDUCT_HANDLE_FROM_STRING(result);
 }
 
-REDUCT_API reduct_handle_t reduct_repeat(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t count)
+static reduct_handle_t reduct_standard_repeat(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "repeat");
+
+    reduct_handle_t handle = argv[0];
+
+    reduct_handle_t count = argv[1];
 
     int64_t n = (int64_t)reduct_handle_require_number(reduct, count);
     REDUCT_ERROR_ASSERT(reduct, n >= 0, "repeat: count must be non-negative, got %lld", n);
@@ -1985,7 +2070,7 @@ REDUCT_API reduct_handle_t reduct_repeat(reduct_t* reduct, reduct_handle_t handl
     return REDUCT_HANDLE_FROM_LIST(newList);
 }
 
-static inline reduct_handle_t reduct_sequence_check_edge(reduct_t* reduct, reduct_handle_t handle,
+static inline reduct_handle_t reduct_standard_sequence_check_edge(reduct_t* reduct, reduct_handle_t handle,
     reduct_handle_t target, bool start, const char* name)
 {
     assert(reduct != NULL);
@@ -2018,19 +2103,34 @@ static inline reduct_handle_t reduct_sequence_check_edge(reduct_t* reduct, reduc
     return REDUCT_HANDLE_FROM_BOOL(reduct, memcmp(offset, tgtStr, tgtLen) == 0);
 }
 
-REDUCT_API reduct_handle_t reduct_starts_with(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t prefix)
+static reduct_handle_t reduct_standard_starts_with(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    return reduct_sequence_check_edge(reduct, handle, prefix, true, "starts-with?");
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "starts-with?");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t prefix = argv[1];
+
+    return reduct_standard_sequence_check_edge(reduct, handle, prefix, true, "starts-with?");
 }
 
-REDUCT_API reduct_handle_t reduct_ends_with(reduct_t* reduct, reduct_handle_t handle, reduct_handle_t suffix)
+static reduct_handle_t reduct_standard_ends_with(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    return reduct_sequence_check_edge(reduct, handle, suffix, false, "ends-with?");
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "ends-with?");
+
+    reduct_handle_t handle = argv[0];
+    reduct_handle_t suffix = argv[1];
+
+    return reduct_standard_sequence_check_edge(reduct, handle, suffix, false, "ends-with?");
 }
 
-REDUCT_API reduct_handle_t reduct_join(reduct_t* reduct, reduct_handle_t listHandle, reduct_handle_t sepHandle)
+static reduct_handle_t reduct_standard_join(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "join");
+
+    reduct_handle_t listHandle = argv[0];
+
+    reduct_handle_t sepHandle = argv[1];
 
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(listHandle), "join: first argument must be a list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(listHandle));
@@ -2080,9 +2180,14 @@ REDUCT_API reduct_handle_t reduct_join(reduct_t* reduct, reduct_handle_t listHan
     return REDUCT_HANDLE_FROM_STRING(result);
 }
 
-REDUCT_API reduct_handle_t reduct_split(reduct_t* reduct, reduct_handle_t srcHandle, reduct_handle_t sepHandle)
+static reduct_handle_t reduct_standard_split(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "split");
+
+    reduct_handle_t srcHandle = argv[0];
+
+    reduct_handle_t sepHandle = argv[1];
 
     const char *srcStr, *sepStr;
     size_t srcLen, sepLen;
@@ -2145,7 +2250,7 @@ REDUCT_API reduct_handle_t reduct_split(reduct_t* reduct, reduct_handle_t srcHan
     return REDUCT_HANDLE_FROM_LIST(resultList);
 }
 
-static inline reduct_handle_t reduct_string_transform(reduct_t* reduct, reduct_handle_t srcHandle, bool upper)
+static inline reduct_handle_t reduct_standard_string_transform(reduct_t* reduct, reduct_handle_t srcHandle, bool upper)
 {
     const char* srcStr;
     size_t srcLen;
@@ -2166,21 +2271,32 @@ static inline reduct_handle_t reduct_string_transform(reduct_t* reduct, reduct_h
     return REDUCT_HANDLE_FROM_STRING(result);
 }
 
-REDUCT_API reduct_handle_t reduct_upper(reduct_t* reduct, reduct_handle_t srcHandle)
+static reduct_handle_t reduct_standard_upper(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
-    return reduct_string_transform(reduct, srcHandle, true);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "upper");
+
+    reduct_handle_t srcHandle = argv[0];
+
+    return reduct_standard_string_transform(reduct, srcHandle, true);
 }
 
-REDUCT_API reduct_handle_t reduct_lower(reduct_t* reduct, reduct_handle_t srcHandle)
+static reduct_handle_t reduct_standard_lower(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
-    return reduct_string_transform(reduct, srcHandle, false);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "lower");
+
+    reduct_handle_t srcHandle = argv[0];
+
+    return reduct_standard_string_transform(reduct, srcHandle, false);
 }
 
-REDUCT_API reduct_handle_t reduct_trim(reduct_t* reduct, reduct_handle_t srcHandle)
+static reduct_handle_t reduct_standard_trim(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "trim");
+
+    reduct_handle_t srcHandle = argv[0];
 
     const char* srcStr;
     size_t srcLen;
@@ -2227,29 +2343,32 @@ REDUCT_API reduct_handle_t reduct_trim(reduct_t* reduct, reduct_handle_t srcHand
         return REDUCT_HANDLE_TRUE(); \
     } while (0)
 
-#define REDUCT_INTROSPECTION_IMPL(_name, _predicate_macro) \
-    REDUCT_API reduct_handle_t _name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
+#define REDUCT_INTROSPECTION_IMPL(_label, _name, _predicate_macro) \
+    static reduct_handle_t _name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
     { \
+        REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, _label); \
         REDUCT_UNUSED(reduct); \
         REDUCT_INTROSPECTION_LOOP(_predicate_macro(argv[i])); \
     }
 
-REDUCT_INTROSPECTION_IMPL(reduct_is_string, REDUCT_HANDLE_IS_STRING)
-REDUCT_INTROSPECTION_IMPL(reduct_is_number, REDUCT_HANDLE_IS_NUMBER)
-REDUCT_INTROSPECTION_IMPL(reduct_is_lambda, REDUCT_HANDLE_IS_LAMBDA)
-REDUCT_INTROSPECTION_IMPL(reduct_is_list, REDUCT_HANDLE_IS_LIST)
+REDUCT_INTROSPECTION_IMPL("string?", reduct_standard_is_string, REDUCT_HANDLE_IS_STRING)
+REDUCT_INTROSPECTION_IMPL("number?", reduct_standard_is_number, REDUCT_HANDLE_IS_NUMBER)
+REDUCT_INTROSPECTION_IMPL("lambda?", reduct_standard_is_lambda, REDUCT_HANDLE_IS_LAMBDA)
+REDUCT_INTROSPECTION_IMPL("list?", reduct_standard_is_list, REDUCT_HANDLE_IS_LIST)
 
-REDUCT_API reduct_handle_t reduct_is_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_is_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "native?");
     REDUCT_INTROSPECTION_LOOP(REDUCT_HANDLE_IS_NATIVE(argv[i]));
 }
 
-REDUCT_API reduct_handle_t reduct_is_callable(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_is_callable(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "callable?");
     REDUCT_INTROSPECTION_LOOP(REDUCT_HANDLE_IS_CALLABLE(argv[i]));
 }
 
-static inline bool reduct_sequence_is_empty(reduct_t* reduct, reduct_handle_t handle)
+static inline bool reduct_standard_sequence_is_empty(reduct_t* reduct, reduct_handle_t handle)
 {
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(handle) || REDUCT_HANDLE_IS_STRING(handle),
         "empty?: expected list or string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
@@ -2257,16 +2376,20 @@ static inline bool reduct_sequence_is_empty(reduct_t* reduct, reduct_handle_t ha
     return REDUCT_HANDLE_IS_EMPTY(handle);
 }
 
-REDUCT_API reduct_handle_t reduct_is_empty(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_is_empty(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    REDUCT_INTROSPECTION_LOOP(reduct_sequence_is_empty(reduct, argv[i]));
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "empty?");
+    REDUCT_INTROSPECTION_LOOP(reduct_standard_sequence_is_empty(reduct, argv[i]));
 }
 
-REDUCT_INTROSPECTION_IMPL(reduct_is_nil, REDUCT_HANDLE_IS_NIL)
+REDUCT_INTROSPECTION_IMPL("nil?", reduct_standard_is_nil, REDUCT_HANDLE_IS_NIL)
 
-REDUCT_API reduct_handle_t reduct_run(struct reduct* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_run(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "run");
+
+    reduct_handle_t handle = argv[0];
 
     const char* str;
     size_t len;
@@ -2414,31 +2537,42 @@ static void reduct_standard_io_write_path(reduct_t* reduct, const char* path, si
     reduct_error_push(reduct, &error);
 }
 
-REDUCT_API reduct_handle_t reduct_stdin(struct reduct* reduct)
+static reduct_handle_t reduct_standard_stdin(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 0, "stdin");
+
     (void)reduct;
 
     return REDUCT_HANDLE_FROM_NUMBER((double)REDUCT_IO_DESCRIPTOR_STDIN);
 }
 
-REDUCT_API reduct_handle_t reduct_stdout(struct reduct* reduct)
+static reduct_handle_t reduct_standard_stdout(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 0, "stdout");
+
     (void)reduct;
 
     return REDUCT_HANDLE_FROM_NUMBER((double)REDUCT_IO_DESCRIPTOR_STDOUT);
 }
 
-REDUCT_API reduct_handle_t reduct_stderr(struct reduct* reduct)
+static reduct_handle_t reduct_standard_stderr(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 0, "stderr");
+
     (void)reduct;
 
     return REDUCT_HANDLE_FROM_NUMBER((double)REDUCT_IO_DESCRIPTOR_STDERR);
 }
 
-REDUCT_API reduct_handle_t reduct_open(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
-    reduct_handle_t mode)
+static reduct_handle_t reduct_standard_open(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "open!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t path = argv[1];
+    reduct_handle_t mode = argv[2];
+
     (void)state;
 
     const char* pathStr;
@@ -2455,18 +2589,28 @@ REDUCT_API reduct_handle_t reduct_open(struct reduct* reduct, reduct_handle_t st
     return REDUCT_HANDLE_FROM_NUMBER((double)stream);
 }
 
-REDUCT_API reduct_handle_t reduct_close(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+static reduct_handle_t reduct_standard_close(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "close!");
+
+    reduct_handle_t state = argv[0];
+
+    reduct_handle_t stream = argv[1];
 
     reduct_io_close(reduct, reduct_standard_io_descriptor(reduct, stream));
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_read(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
-    reduct_handle_t count)
+static reduct_handle_t reduct_standard_read(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "read!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t stream = argv[1];
+    reduct_handle_t count = argv[2];
+
     (void)state;
 
     const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
@@ -2497,9 +2641,14 @@ REDUCT_API reduct_handle_t reduct_read(struct reduct* reduct, reduct_handle_t st
     return REDUCT_HANDLE_FROM_STRING(string);
 }
 
-REDUCT_API reduct_handle_t reduct_read_line(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+static reduct_handle_t reduct_standard_read_line(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "read-line!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t stream = argv[1];
+
     (void)state;
 
     size_t length = 0;
@@ -2515,9 +2664,14 @@ REDUCT_API reduct_handle_t reduct_read_line(struct reduct* reduct, reduct_handle
     return REDUCT_HANDLE_FROM_STRING(string);
 }
 
-REDUCT_API reduct_handle_t reduct_read_lines(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+static reduct_handle_t reduct_standard_read_lines(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "read-lines!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t stream = argv[1];
+
     (void)state;
 
     const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
@@ -2562,9 +2716,14 @@ REDUCT_API reduct_handle_t reduct_read_lines(struct reduct* reduct, reduct_handl
     return REDUCT_HANDLE_FROM_LIST(list);
 }
 
-REDUCT_API reduct_handle_t reduct_read_all(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+static reduct_handle_t reduct_standard_read_all(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "read-all!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t stream = argv[1];
+
     (void)state;
 
     size_t length = 0;
@@ -2576,10 +2735,15 @@ REDUCT_API reduct_handle_t reduct_read_all(struct reduct* reduct, reduct_handle_
     return REDUCT_HANDLE_FROM_STRING(string);
 }
 
-REDUCT_API reduct_handle_t reduct_write(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
-    reduct_handle_t content)
+static reduct_handle_t reduct_standard_write(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "write!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t stream = argv[1];
+
+    reduct_handle_t content = argv[2];
 
     const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
 
@@ -2591,10 +2755,15 @@ REDUCT_API reduct_handle_t reduct_write(struct reduct* reduct, reduct_handle_t s
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_write_line(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
-    reduct_handle_t content)
+static reduct_handle_t reduct_standard_write_line(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "write-line!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t stream = argv[1];
+
+    reduct_handle_t content = argv[2];
 
     const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
 
@@ -2607,18 +2776,28 @@ REDUCT_API reduct_handle_t reduct_write_line(struct reduct* reduct, reduct_handl
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_flush(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+static reduct_handle_t reduct_standard_flush(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "flush!");
+
+    reduct_handle_t state = argv[0];
+
+    reduct_handle_t stream = argv[1];
 
     reduct_io_flush(reduct, reduct_standard_io_descriptor(reduct, stream));
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_seek(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
-    reduct_handle_t offset)
+static reduct_handle_t reduct_standard_seek(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "seek!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t stream = argv[1];
+    reduct_handle_t offset = argv[2];
+
     (void)state;
 
     const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
@@ -2627,17 +2806,27 @@ REDUCT_API reduct_handle_t reduct_seek(struct reduct* reduct, reduct_handle_t st
     return REDUCT_HANDLE_FROM_NUMBER((double)reduct_io_seek(reduct, descriptor, position));
 }
 
-REDUCT_API reduct_handle_t reduct_tell(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+static reduct_handle_t reduct_standard_tell(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "tell!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t stream = argv[1];
+
     (void)state;
 
     return REDUCT_HANDLE_FROM_NUMBER((double)reduct_io_tell(reduct, reduct_standard_io_descriptor(reduct, stream)));
 }
 
-REDUCT_API reduct_handle_t reduct_read_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+static reduct_handle_t reduct_standard_read_file(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "read-file!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t path = argv[1];
+
     (void)state;
 
     const char* pathStr;
@@ -2696,10 +2885,15 @@ REDUCT_API reduct_handle_t reduct_read_file(struct reduct* reduct, reduct_handle
     return REDUCT_HANDLE_FROM_STRING(string);
 }
 
-REDUCT_API reduct_handle_t reduct_write_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
-    reduct_handle_t content)
+static reduct_handle_t reduct_standard_write_file(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "write-file!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t path = argv[1];
+
+    reduct_handle_t content = argv[2];
 
     const char* pathStr;
     size_t pathLen;
@@ -2713,10 +2907,15 @@ REDUCT_API reduct_handle_t reduct_write_file(struct reduct* reduct, reduct_handl
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_append_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
-    reduct_handle_t content)
+static reduct_handle_t reduct_standard_append_file(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "append-file!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t path = argv[1];
+
+    reduct_handle_t content = argv[2];
 
     const char* pathStr;
     size_t pathLen;
@@ -2730,9 +2929,14 @@ REDUCT_API reduct_handle_t reduct_append_file(struct reduct* reduct, reduct_hand
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_to_file(struct reduct* reduct, reduct_handle_t content, reduct_handle_t path)
+static reduct_handle_t reduct_standard_to_file(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "to-file!");
+
+    reduct_handle_t content = argv[0];
+
+    reduct_handle_t path = argv[1];
 
     const char* pathStr;
     size_t pathLen;
@@ -2746,9 +2950,14 @@ REDUCT_API reduct_handle_t reduct_to_file(struct reduct* reduct, reduct_handle_t
     return content;
 }
 
-REDUCT_API reduct_handle_t reduct_stat(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+static reduct_handle_t reduct_standard_stat(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "stat!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t path = argv[1];
+
     (void)state;
 
     const char* pathStr;
@@ -2770,9 +2979,14 @@ REDUCT_API reduct_handle_t reduct_stat(struct reduct* reduct, reduct_handle_t st
         REDUCT_HANDLE_FROM_NUMBER((double)metadata.size), "modified", REDUCT_HANDLE_FROM_NUMBER(metadata.modified)));
 }
 
-REDUCT_API reduct_handle_t reduct_read_dir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+static reduct_handle_t reduct_standard_read_dir(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "read-dir!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t path = argv[1];
+
     (void)state;
 
     const char* pathStr;
@@ -2797,9 +3011,14 @@ REDUCT_API reduct_handle_t reduct_read_dir(struct reduct* reduct, reduct_handle_
     return REDUCT_HANDLE_FROM_LIST(list);
 }
 
-REDUCT_API reduct_handle_t reduct_remove(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+static reduct_handle_t reduct_standard_remove(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "remove!");
+
+    reduct_handle_t state = argv[0];
+
+    reduct_handle_t path = argv[1];
 
     const char* pathStr;
     size_t pathLen;
@@ -2809,10 +3028,15 @@ REDUCT_API reduct_handle_t reduct_remove(struct reduct* reduct, reduct_handle_t 
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_rename(struct reduct* reduct, reduct_handle_t state, reduct_handle_t from,
-    reduct_handle_t to)
+static reduct_handle_t reduct_standard_rename(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "rename!");
+
+    reduct_handle_t state = argv[0];
+    reduct_handle_t from = argv[1];
+
+    reduct_handle_t to = argv[2];
 
     const char* fromStr;
     size_t fromLen;
@@ -2826,9 +3050,14 @@ REDUCT_API reduct_handle_t reduct_rename(struct reduct* reduct, reduct_handle_t 
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_mkdir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+static reduct_handle_t reduct_standard_mkdir(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "mkdir!");
+
+    reduct_handle_t state = argv[0];
+
+    reduct_handle_t path = argv[1];
 
     const char* pathStr;
     size_t pathLen;
@@ -2838,9 +3067,13 @@ REDUCT_API reduct_handle_t reduct_mkdir(struct reduct* reduct, reduct_handle_t s
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_cwd(struct reduct* reduct, reduct_handle_t state)
+static reduct_handle_t reduct_standard_cwd(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "cwd!");
+
+    reduct_handle_t state = argv[0];
+
     (void)state;
 
     char* path = reduct_io_get_working_directory(reduct);
@@ -2849,9 +3082,14 @@ REDUCT_API reduct_handle_t reduct_cwd(struct reduct* reduct, reduct_handle_t sta
     return REDUCT_HANDLE_FROM_STRING(string);
 }
 
-REDUCT_API reduct_handle_t reduct_chdir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+static reduct_handle_t reduct_standard_chdir(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "chdir!");
+
+    reduct_handle_t state = argv[0];
+
+    reduct_handle_t path = argv[1];
 
     const char* pathStr;
     size_t pathLen;
@@ -2861,8 +3099,9 @@ REDUCT_API reduct_handle_t reduct_chdir(struct reduct* reduct, reduct_handle_t s
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_print(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_print(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "print!");
     assert(reduct != NULL);
     REDUCT_ERROR_ASSERT(reduct, argc > 0, "print: expected at least 1 argument(s), got %zu", (size_t)argc);
 
@@ -2879,17 +3118,19 @@ REDUCT_API reduct_handle_t reduct_print(reduct_t* reduct, size_t argc, reduct_ha
     return argv[0];
 }
 
-REDUCT_API reduct_handle_t reduct_println(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_println(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "println!");
     assert(reduct != NULL);
 
-    const reduct_handle_t state = reduct_print(reduct, argc, argv);
+    const reduct_handle_t state = reduct_standard_print(reduct, argc, argv);
     reduct_io_write(reduct, REDUCT_IO_DESCRIPTOR_STDOUT, "\n", 1);
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_echo(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_echo(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "echo!");
     assert(reduct != NULL);
     REDUCT_ERROR_ASSERT(reduct, argc > 0, "echo: expected at least 1 argument(s), got %zu", (size_t)argc);
 
@@ -2907,9 +3148,12 @@ REDUCT_API reduct_handle_t reduct_echo(reduct_t* reduct, size_t argc, reduct_han
     return argv[0];
 }
 
-REDUCT_API reduct_handle_t reduct_ord(struct reduct* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_ord(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "ord");
+
+    reduct_handle_t handle = argv[0];
 
     const char* str;
     size_t len;
@@ -2920,9 +3164,12 @@ REDUCT_API reduct_handle_t reduct_ord(struct reduct* reduct, reduct_handle_t han
     return REDUCT_HANDLE_FROM_NUMBER((double)(int64_t)(uint8_t)str[0]);
 }
 
-REDUCT_API reduct_handle_t reduct_chr(struct reduct* reduct, reduct_handle_t handle)
+static reduct_handle_t reduct_standard_chr(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "chr");
+
+    reduct_handle_t handle = argv[0];
 
     int64_t val = (int64_t)reduct_handle_require_number(reduct, handle);
     REDUCT_ERROR_ASSERT(reduct, val >= 0 && val <= 255, "chr: expected integer 0-255, got %lld", (long long)val);
@@ -2931,7 +3178,7 @@ REDUCT_API reduct_handle_t reduct_chr(struct reduct* reduct, reduct_handle_t han
     return REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, &c, 1));
 }
 
-static void reduct_format_append(reduct_t* reduct, char** buffer, size_t* length, const char* str, size_t len)
+static void reduct_standard_format_append(reduct_t* reduct, char** buffer, size_t* length, const char* str, size_t len)
 {
     REDUCT_SCRATCH_GROW(reduct, *buffer, char, *length + len);
 
@@ -2939,8 +3186,9 @@ static void reduct_format_append(reduct_t* reduct, char** buffer, size_t* length
     *length += len;
 }
 
-REDUCT_API reduct_handle_t reduct_format(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_format(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "format");
     assert(reduct != NULL);
 
     if (argc == 0)
@@ -2960,7 +3208,7 @@ REDUCT_API reduct_handle_t reduct_format(reduct_t* reduct, size_t argc, reduct_h
     {
         if (fmtStr[i] == '{' && i + 1 < fmtLen && fmtStr[i + 1] == '{')
         {
-            reduct_format_append(reduct, &buffer, &length, "{", 1);
+            reduct_standard_format_append(reduct, &buffer, &length, "{", 1);
             i++;
             continue;
         }
@@ -2972,14 +3220,14 @@ REDUCT_API reduct_handle_t reduct_format(reduct_t* reduct, size_t argc, reduct_h
                 REDUCT_ERROR_THROW(reduct, "format: unmatched '}'");
             }
 
-            reduct_format_append(reduct, &buffer, &length, "}", 1);
+            reduct_standard_format_append(reduct, &buffer, &length, "}", 1);
             i++;
             continue;
         }
 
         if (fmtStr[i] != '{')
         {
-            reduct_format_append(reduct, &buffer, &length, &fmtStr[i], 1);
+            reduct_standard_format_append(reduct, &buffer, &length, &fmtStr[i], 1);
             continue;
         }
 
@@ -3028,7 +3276,7 @@ REDUCT_API reduct_handle_t reduct_format(reduct_t* reduct, size_t argc, reduct_h
             const char* str;
             size_t len;
             reduct_handle_string_data(reduct, argv[index], &str, &len);
-            reduct_format_append(reduct, &buffer, &length, str, len);
+            reduct_standard_format_append(reduct, &buffer, &length, str, len);
         }
         else
         {
@@ -3054,8 +3302,10 @@ REDUCT_API reduct_handle_t reduct_format(reduct_t* reduct, size_t argc, reduct_h
     return REDUCT_HANDLE_FROM_STRING(resultString);
 }
 
-REDUCT_API reduct_handle_t reduct_now(reduct_t* reduct)
+static reduct_handle_t reduct_standard_now(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 0, "now!");
+
     assert(reduct != NULL);
     REDUCT_UNUSED(reduct);
 
@@ -3065,8 +3315,10 @@ REDUCT_API reduct_handle_t reduct_now(reduct_t* reduct)
     return REDUCT_HANDLE_FROM_NUMBER((double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0);
 }
 
-REDUCT_API reduct_handle_t reduct_uptime(reduct_t* reduct)
+static reduct_handle_t reduct_standard_uptime(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 0, "uptime!");
+
     assert(reduct != NULL);
 
     struct timespec now;
@@ -3078,8 +3330,10 @@ REDUCT_API reduct_handle_t reduct_uptime(reduct_t* reduct)
         (double)(now.tv_sec - start->tv_sec) * 1000.0 + (double)(now.tv_nsec - start->tv_nsec) / 1000000.0);
 }
 
-REDUCT_API reduct_handle_t reduct_env(struct reduct* reduct)
+static reduct_handle_t reduct_standard_env(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 0, "env!");
+
     assert(reduct != NULL);
 
     extern char** environ;
@@ -3117,8 +3371,10 @@ REDUCT_API reduct_handle_t reduct_env(struct reduct* reduct)
     return REDUCT_HANDLE_FROM_LIST(list);
 }
 
-REDUCT_API reduct_handle_t reduct_args(struct reduct* reduct)
+static reduct_handle_t reduct_standard_args(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 0, "args!");
+
     assert(reduct != NULL);
 
     const size_t count = reduct->global->argumentCount;
@@ -3138,14 +3394,10 @@ REDUCT_API reduct_handle_t reduct_args(struct reduct* reduct)
     return REDUCT_HANDLE_FROM_LIST(list);
 }
 
-#define REDUCT_MATH_MIN_MAX_IMPL(_name, _op) \
-    REDUCT_API reduct_handle_t _name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
+#define REDUCT_MATH_MIN_MAX_IMPL(_label, _name, _op) \
+    static reduct_handle_t _name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
     { \
-        assert(reduct != NULL); \
-        if (argc == 0) \
-        { \
-            return REDUCT_HANDLE_NIL(reduct); \
-        } \
+        REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, _label); \
         reduct_handle_t current = argv[0]; \
         for (size_t i = 1; i < argc; i++) \
         { \
@@ -3156,13 +3408,18 @@ REDUCT_API reduct_handle_t reduct_args(struct reduct* reduct)
         return current; \
     }
 
-REDUCT_MATH_MIN_MAX_IMPL(reduct_min, <)
-REDUCT_MATH_MIN_MAX_IMPL(reduct_max, >)
+REDUCT_MATH_MIN_MAX_IMPL("min", reduct_standard_min, <)
+REDUCT_MATH_MIN_MAX_IMPL("max", reduct_standard_max, >)
 
-REDUCT_API reduct_handle_t reduct_clamp(reduct_t* reduct, reduct_handle_t val, reduct_handle_t minVal,
-    reduct_handle_t maxVal)
+static reduct_handle_t reduct_standard_clamp(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 3, "clamp");
+
+    reduct_handle_t val = argv[0];
+    reduct_handle_t minVal = argv[1];
+
+    reduct_handle_t maxVal = argv[2];
 
     double cv = reduct_handle_require_number(reduct, val);
     double mn = reduct_handle_require_number(reduct, minVal);
@@ -3179,43 +3436,53 @@ REDUCT_API reduct_handle_t reduct_clamp(reduct_t* reduct, reduct_handle_t val, r
     return REDUCT_HANDLE_FROM_NUMBER(cv);
 }
 
-#define REDUCT_MATH_UNARY_IMPL(_name, _intFunc, _floatFunc) \
-    REDUCT_API reduct_handle_t _name(reduct_t* reduct, reduct_handle_t val) \
+#define REDUCT_MATH_UNARY_IMPL(_label, _name, _intFunc, _floatFunc) \
+    static reduct_handle_t _name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
     { \
-        assert(reduct != NULL); \
-        double f = reduct_handle_require_number(reduct, val); \
+        REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, _label); \
+        double f = reduct_handle_require_number(reduct, argv[0]); \
         return REDUCT_HANDLE_FROM_NUMBER((double)_floatFunc(f)); \
     }
 
 #define REDUCT_INT_ABS(_x) ((_x) < 0 ? -(_x) : (_x))
-REDUCT_MATH_UNARY_IMPL(reduct_abs, REDUCT_INT_ABS, fabs)
-REDUCT_MATH_UNARY_IMPL(reduct_exp, exp, exp)
-REDUCT_MATH_UNARY_IMPL(reduct_sqrt, sqrt, sqrt)
+REDUCT_MATH_UNARY_IMPL("abs", reduct_standard_abs, REDUCT_INT_ABS, fabs)
+REDUCT_MATH_UNARY_IMPL("exp", reduct_standard_exp, exp, exp)
+REDUCT_MATH_UNARY_IMPL("sqrt", reduct_standard_sqrt, sqrt, sqrt)
 
-#define REDUCT_MATH_UNARY_TO_INT_IMPL(_name, _float_func) \
-    REDUCT_API reduct_handle_t _name(struct reduct* reduct, reduct_handle_t val) \
+#define REDUCT_MATH_UNARY_TO_INT_IMPL(_label, _name, _float_func) \
+    static reduct_handle_t _name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
     { \
-        assert(reduct != NULL); \
-        double f = reduct_handle_require_number(reduct, val); \
+        REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, _label); \
+        double f = reduct_handle_require_number(reduct, argv[0]); \
         return REDUCT_HANDLE_FROM_NUMBER((double)(int64_t)_float_func(f)); \
     }
 
-REDUCT_MATH_UNARY_TO_INT_IMPL(reduct_floor, floor)
-REDUCT_MATH_UNARY_TO_INT_IMPL(reduct_ceil, ceil)
-REDUCT_MATH_UNARY_TO_INT_IMPL(reduct_round, round)
+REDUCT_MATH_UNARY_TO_INT_IMPL("floor", reduct_standard_floor, floor)
+REDUCT_MATH_UNARY_TO_INT_IMPL("ceil", reduct_standard_ceil, ceil)
+REDUCT_MATH_UNARY_TO_INT_IMPL("round", reduct_standard_round, round)
 
-REDUCT_API reduct_handle_t reduct_pow(reduct_t* reduct, reduct_handle_t base, reduct_handle_t exp)
+static reduct_handle_t reduct_standard_pow(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "pow");
+
+    reduct_handle_t base = argv[0];
+
+    reduct_handle_t exp = argv[1];
 
     double bv = reduct_handle_require_number(reduct, base);
     double ev = reduct_handle_require_number(reduct, exp);
     return REDUCT_HANDLE_FROM_NUMBER(pow(bv, ev));
 }
 
-REDUCT_API reduct_handle_t reduct_log(struct reduct* reduct, reduct_handle_t val, reduct_handle_t base)
+static reduct_handle_t reduct_standard_log(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 1, 2, "log");
+
+    reduct_handle_t val = argv[0];
+
+    reduct_handle_t base = argc == 2 ? argv[1] : REDUCT_HANDLE_NIL(reduct);
 
     double vv = reduct_handle_require_number(reduct, val);
     if (REDUCT_HANDLE_IS_NIL(base))
@@ -3227,38 +3494,48 @@ REDUCT_API reduct_handle_t reduct_log(struct reduct* reduct, reduct_handle_t val
     return REDUCT_HANDLE_FROM_NUMBER(log(vv) / log(bv));
 }
 
-#define REDUCT_MATH_UNARY_FLOAT_IMPL(_name, _func) \
-    REDUCT_API reduct_handle_t _name(struct reduct* reduct, reduct_handle_t val) \
+#define REDUCT_MATH_UNARY_FLOAT_IMPL(_label, _name, _func) \
+    static reduct_handle_t _name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
     { \
-        assert(reduct != NULL); \
-        double f = reduct_handle_require_number(reduct, val); \
+        REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, _label); \
+        double f = reduct_handle_require_number(reduct, argv[0]); \
         return REDUCT_HANDLE_FROM_NUMBER((double)_func(f)); \
     }
 
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_sin, sin)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_cos, cos)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_tan, tan)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_asin, asin)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_acos, acos)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_atan, atan)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_sinh, sinh)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_cosh, cosh)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_tanh, tanh)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_asinh, asinh)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_acosh, acosh)
-REDUCT_MATH_UNARY_FLOAT_IMPL(reduct_atanh, atanh)
+REDUCT_MATH_UNARY_FLOAT_IMPL("sin", reduct_standard_sin, sin)
+REDUCT_MATH_UNARY_FLOAT_IMPL("cos", reduct_standard_cos, cos)
+REDUCT_MATH_UNARY_FLOAT_IMPL("tan", reduct_standard_tan, tan)
+REDUCT_MATH_UNARY_FLOAT_IMPL("asin", reduct_standard_asin, asin)
+REDUCT_MATH_UNARY_FLOAT_IMPL("acos", reduct_standard_acos, acos)
+REDUCT_MATH_UNARY_FLOAT_IMPL("atan", reduct_standard_atan, atan)
+REDUCT_MATH_UNARY_FLOAT_IMPL("sinh", reduct_standard_sinh, sinh)
+REDUCT_MATH_UNARY_FLOAT_IMPL("cosh", reduct_standard_cosh, cosh)
+REDUCT_MATH_UNARY_FLOAT_IMPL("tanh", reduct_standard_tanh, tanh)
+REDUCT_MATH_UNARY_FLOAT_IMPL("asinh", reduct_standard_asinh, asinh)
+REDUCT_MATH_UNARY_FLOAT_IMPL("acosh", reduct_standard_acosh, acosh)
+REDUCT_MATH_UNARY_FLOAT_IMPL("atanh", reduct_standard_atanh, atanh)
 
-REDUCT_API reduct_handle_t reduct_atan2(struct reduct* reduct, reduct_handle_t y, reduct_handle_t x)
+static reduct_handle_t reduct_standard_atan2(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "atan2");
+
+    reduct_handle_t y = argv[0];
+    reduct_handle_t x = argv[1];
+
     double yf = reduct_handle_require_number(reduct, y);
     double xf = reduct_handle_require_number(reduct, x);
     return REDUCT_HANDLE_FROM_NUMBER((double)atan2(yf, xf));
 }
 
-REDUCT_API reduct_handle_t reduct_rand(struct reduct* reduct, reduct_handle_t minVal, reduct_handle_t maxVal)
+static reduct_handle_t reduct_standard_rand(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 2, "rand!");
+
+    reduct_handle_t minVal = argv[0];
+
+    reduct_handle_t maxVal = argv[1];
 
     double mn = reduct_handle_require_number(reduct, minVal);
     double mx = reduct_handle_require_number(reduct, maxVal);
@@ -3266,91 +3543,29 @@ REDUCT_API reduct_handle_t reduct_rand(struct reduct* reduct, reduct_handle_t mi
     return REDUCT_HANDLE_FROM_NUMBER(mn + r * (mx - mn));
 }
 
-REDUCT_API reduct_handle_t reduct_seed(struct reduct* reduct, reduct_handle_t val)
+static reduct_handle_t reduct_standard_seed(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "seed!");
+
+    reduct_handle_t val = argv[0];
+
     int64_t i = (int64_t)reduct_handle_require_number(reduct, val);
     srand((unsigned int)i);
     return REDUCT_HANDLE_NIL(reduct);
 }
 
-#define REDUCT_STDLIB_WRAPPER_0(_name, _impl) \
-    reduct_handle_t reduct_stdlib_##_name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
-    { \
-        REDUCT_ERROR_ASSERT(reduct, argc == 0, #_name ": expected 0 argument(s), got %zu", (size_t)argc); \
-        (void)argv; \
-        return _impl(reduct); \
-    }
-
-#define REDUCT_STDLIB_WRAPPER_1(_name, _impl) \
-    reduct_handle_t reduct_stdlib_##_name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
-    { \
-        REDUCT_ERROR_ASSERT(reduct, argc == 1, #_name ": expected 1 argument(s), got %zu", (size_t)argc); \
-        return _impl(reduct, argv[0]); \
-    }
-
-#define REDUCT_STDLIB_WRAPPER_2(_name, _impl) \
-    reduct_handle_t reduct_stdlib_##_name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
-    { \
-        REDUCT_ERROR_ASSERT(reduct, argc == 2, #_name ": expected 2 argument(s), got %zu", (size_t)argc); \
-        return _impl(reduct, argv[0], argv[1]); \
-    }
-
-#define REDUCT_STDLIB_WRAPPER_3(_name, _impl) \
-    reduct_handle_t reduct_stdlib_##_name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
-    { \
-        REDUCT_ERROR_ASSERT(reduct, argc == 3, #_name ": expected 3 argument(s), got %zu", (size_t)argc); \
-        return _impl(reduct, argv[0], argv[1], argv[2]); \
-    }
-
-#define REDUCT_STDLIB_WRAPPER_R12(_name, _impl) \
-    reduct_handle_t reduct_stdlib_##_name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
-    { \
-        REDUCT_ERROR_ASSERT(reduct, argc >= 1 && argc <= 2, #_name ": expected 1 to 2 argument(s), got %zu", \
-            (size_t)argc); \
-        return _impl(reduct, argv[0], argc == 2 ? argv[1] : REDUCT_HANDLE_NIL(reduct)); \
-    }
-
-#define REDUCT_STDLIB_WRAPPER_R23(_name, _impl) \
-    reduct_handle_t reduct_stdlib_##_name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
-    { \
-        REDUCT_ERROR_ASSERT(reduct, argc >= 2 && argc <= 3, #_name ": expected 2 to 3 argument(s), got %zu", \
-            (size_t)argc); \
-        return _impl(reduct, argv[0], argv[1], argc == 3 ? argv[2] : REDUCT_HANDLE_NIL(reduct)); \
-    }
-
-#define REDUCT_STDLIB_WRAPPER_R34(_name, _impl) \
-    reduct_handle_t reduct_stdlib_##_name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
-    { \
-        REDUCT_ERROR_ASSERT(reduct, argc >= 3 && argc <= 4, #_name ": expected 3 to 4 argument(s), got %zu", \
-            (size_t)argc); \
-        return _impl(reduct, argv[0], argv[1], argv[2], argc == 4 ? argv[3] : REDUCT_HANDLE_NIL(reduct)); \
-    }
-
-#define REDUCT_STDLIB_WRAPPER_V1(_name, _impl) \
-    reduct_handle_t reduct_stdlib_##_name(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
-    { \
-        REDUCT_ERROR_ASSERT(reduct, argc >= 1, #_name ": expected at least 1 argument(s), got %zu", (size_t)argc); \
-        return _impl(reduct, argc, argv); \
-    }
-
-REDUCT_STDLIB_WRAPPER_3(assert, reduct_assert)
-REDUCT_STDLIB_WRAPPER_1(throw, reduct_throw)
-REDUCT_STDLIB_WRAPPER_2(try, reduct_try)
-REDUCT_STDLIB_WRAPPER_2(map, reduct_map)
-REDUCT_STDLIB_WRAPPER_2(filter, reduct_filter)
-REDUCT_STDLIB_WRAPPER_2(apply, reduct_apply)
-REDUCT_STDLIB_WRAPPER_V1(is_string, reduct_is_string)
-REDUCT_STDLIB_WRAPPER_V1(is_number, reduct_is_number)
-REDUCT_STDLIB_WRAPPER_V1(is_lambda, reduct_is_lambda)
-REDUCT_STDLIB_WRAPPER_V1(is_native, reduct_is_native)
-REDUCT_STDLIB_WRAPPER_V1(is_callable, reduct_is_callable)
-REDUCT_STDLIB_WRAPPER_V1(is_list, reduct_is_list)
-REDUCT_STDLIB_WRAPPER_V1(is_empty, reduct_is_empty)
-REDUCT_STDLIB_WRAPPER_V1(is_nil, reduct_is_nil)
-
-static reduct_handle_t reduct_exact_equal_impl(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+/// The `(eval ...)` native. Its implementation stays `reduct_eval`, which is part of the C API.
+static reduct_handle_t reduct_standard_eval(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "eval");
+
+    return reduct_eval(reduct, argv[0]);
+}
+
+static reduct_handle_t reduct_standard_exact_equal(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+{
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "exact==");
     assert(reduct != NULL);
     if (argc < 2)
     {
@@ -3366,8 +3581,9 @@ static reduct_handle_t reduct_exact_equal_impl(reduct_t* reduct, size_t argc, re
     return REDUCT_HANDLE_TRUE();
 }
 
-static reduct_handle_t reduct_exact_not_equal_impl(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_exact_not_equal(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_AT_LEAST(reduct, argc, 1, "exact!=");
     assert(reduct != NULL);
     if (argc < 2)
     {
@@ -3383,79 +3599,55 @@ static reduct_handle_t reduct_exact_not_equal_impl(reduct_t* reduct, size_t argc
     return REDUCT_HANDLE_TRUE();
 }
 
-REDUCT_STDLIB_WRAPPER_V1(exact_eq, reduct_exact_equal_impl)
-REDUCT_STDLIB_WRAPPER_V1(exact_neq, reduct_exact_not_equal_impl)
-
-reduct_handle_t reduct_stdlib_reduce(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_range(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    REDUCT_ERROR_ASSERT(reduct, argc >= 2 && argc <= 3, "reduce: expected 2 to 3 argument(s), got %zu", (size_t)argc);
-    return reduct_reduce(reduct, argv[0], argc == 3, argc == 3 ? argv[1] : REDUCT_HANDLE_NIL(reduct),
-        argc == 3 ? argv[2] : argv[1]);
-}
+    REDUCT_STANDARD_ASSERT_ARGC_RANGE(reduct, argc, 1, 3, "range");
 
-REDUCT_STDLIB_WRAPPER_R12(any, reduct_any)
-REDUCT_STDLIB_WRAPPER_R12(all, reduct_all)
-REDUCT_STDLIB_WRAPPER_R12(sort, reduct_sort)
-REDUCT_STDLIB_WRAPPER_R12(flatten, reduct_flatten)
-REDUCT_STDLIB_WRAPPER_R12(log, reduct_log)
-REDUCT_STDLIB_WRAPPER_V1(len, reduct_len)
-REDUCT_STDLIB_WRAPPER_R23(nth, reduct_nth)
+    reduct_handle_t start = argc >= 2 ? argv[0] : REDUCT_HANDLE_FROM_NUMBER((double)0);
+    reduct_handle_t end = argc == 1 ? argv[0] : argv[1];
 
-reduct_handle_t reduct_stdlib_range(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
-{
-    REDUCT_ERROR_ASSERT(reduct, argc >= 1 && argc <= 3, "range: expected 1 to 3 argument(s), got %zu", (size_t)argc);
-    reduct_handle_t start = (argc >= 2) ? argv[0] : REDUCT_HANDLE_NIL(reduct);
-    reduct_handle_t end = (argc == 1) ? argv[0] : (argc >= 2 ? argv[1] : REDUCT_HANDLE_NIL(reduct));
-    reduct_handle_t step = (argc == 3) ? argv[2] : REDUCT_HANDLE_NIL(reduct);
+    reduct_handle_t step = argc == 3 ? argv[2] : REDUCT_HANDLE_NIL(reduct);
 
-    if (argc == 1)
+    int64_t startVal = (int64_t)reduct_handle_require_number(reduct, start);
+    int64_t endVal = (int64_t)reduct_handle_require_number(reduct, end);
+    int64_t stepVal = REDUCT_HANDLE_IS_NIL(step) ? 1 : (int64_t)reduct_handle_require_number(reduct, step);
+
+    REDUCT_ERROR_ASSERT(reduct, stepVal != 0, "range: step must not be zero");
+
+    size_t count = 0;
+    if (stepVal > 0)
     {
-        reduct_handle_t zero = REDUCT_HANDLE_FROM_NUMBER((double)0);
-        return reduct_range(reduct, zero, end, REDUCT_HANDLE_NIL(reduct));
+        if (endVal > startVal)
+        {
+            count = (size_t)((endVal - startVal + stepVal - 1) / stepVal);
+        }
+    }
+    else
+    {
+        if (startVal > endVal)
+        {
+            count = (size_t)((startVal - endVal - stepVal - 1) / -stepVal);
+        }
     }
 
-    return reduct_range(reduct, start, end, step);
+    reduct_list_t* list = reduct_list_new(reduct, count);
+
+    int64_t current = startVal;
+    for (size_t i = 0; i < count; i++)
+    {
+        list->handles[i] = REDUCT_HANDLE_FROM_NUMBER((double)current);
+        current += stepVal;
+    }
+
+    return REDUCT_HANDLE_FROM_LIST(list);
 }
 
-REDUCT_STDLIB_WRAPPER_2(repeat, reduct_repeat)
-REDUCT_STDLIB_WRAPPER_V1(concat, reduct_concat)
-REDUCT_STDLIB_WRAPPER_V1(append, reduct_append)
-REDUCT_STDLIB_WRAPPER_V1(prepend, reduct_prepend)
-REDUCT_STDLIB_WRAPPER_1(first, reduct_first)
-REDUCT_STDLIB_WRAPPER_1(last, reduct_last)
-REDUCT_STDLIB_WRAPPER_1(rest, reduct_rest)
-REDUCT_STDLIB_WRAPPER_1(init, reduct_init)
-REDUCT_STDLIB_WRAPPER_R23(slice, reduct_slice)
-REDUCT_STDLIB_WRAPPER_1(reverse, reduct_reverse)
-REDUCT_STDLIB_WRAPPER_1(unique, reduct_unique)
-REDUCT_STDLIB_WRAPPER_1(keys, reduct_keys)
-REDUCT_STDLIB_WRAPPER_1(values, reduct_values)
-REDUCT_STDLIB_WRAPPER_R23(get_in, reduct_get_in)
-REDUCT_STDLIB_WRAPPER_R34(assoc, reduct_assoc)
-REDUCT_STDLIB_WRAPPER_2(dissoc, reduct_dissoc)
-REDUCT_STDLIB_WRAPPER_R34(update, reduct_update)
-REDUCT_STDLIB_WRAPPER_2(index_of, reduct_index_of)
-REDUCT_STDLIB_WRAPPER_2(contains, reduct_contains)
-REDUCT_STDLIB_WRAPPER_3(replace, reduct_replace)
-REDUCT_STDLIB_WRAPPER_2(chunk, reduct_chunk)
-REDUCT_STDLIB_WRAPPER_2(find, reduct_find)
-REDUCT_STDLIB_WRAPPER_3(assoc_in, reduct_assoc_in)
-REDUCT_STDLIB_WRAPPER_2(dissoc_in, reduct_dissoc_in)
-REDUCT_STDLIB_WRAPPER_3(update_in, reduct_update_in)
-REDUCT_STDLIB_WRAPPER_V1(merge, reduct_merge)
-REDUCT_STDLIB_WRAPPER_V1(explode, reduct_explode)
-REDUCT_STDLIB_WRAPPER_V1(implode, reduct_implode)
-REDUCT_STDLIB_WRAPPER_2(starts_with, reduct_starts_with)
-REDUCT_STDLIB_WRAPPER_2(ends_with, reduct_ends_with)
-REDUCT_STDLIB_WRAPPER_2(join, reduct_join)
-REDUCT_STDLIB_WRAPPER_2(split, reduct_split)
-
-REDUCT_STDLIB_WRAPPER_1(upper, reduct_upper)
-REDUCT_STDLIB_WRAPPER_1(lower, reduct_lower)
-REDUCT_STDLIB_WRAPPER_1(trim, reduct_trim)
-
-reduct_handle_t reduct_stdlib_number_impl(reduct_t* reduct, reduct_handle_t arg)
+static reduct_handle_t reduct_standard_number(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "number");
+
+    reduct_handle_t arg = argv[0];
+
     if (REDUCT_HANDLE_IS_NUMBER(arg))
     {
         return arg;
@@ -3471,10 +3663,13 @@ reduct_handle_t reduct_stdlib_number_impl(reduct_t* reduct, reduct_handle_t arg)
 
     return REDUCT_HANDLE_FROM_NUMBER(value);
 }
-REDUCT_STDLIB_WRAPPER_1(number, reduct_stdlib_number_impl)
 
-reduct_handle_t reduct_stdlib_string_impl(reduct_t* reduct, reduct_handle_t arg)
+static reduct_handle_t reduct_standard_string(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "string");
+
+    reduct_handle_t arg = argv[0];
+
     if (REDUCT_HANDLE_IS_STRING(arg))
     {
         return arg;
@@ -3488,277 +3683,213 @@ reduct_handle_t reduct_stdlib_string_impl(reduct_t* reduct, reduct_handle_t arg)
 
     return REDUCT_HANDLE_CREATE_STRING(reduct, text);
 }
-REDUCT_STDLIB_WRAPPER_1(string, reduct_stdlib_string_impl)
 
-REDUCT_STDLIB_WRAPPER_1(eval, reduct_eval)
-
-reduct_handle_t reduct_stdlib_parse_impl(reduct_t* reduct, reduct_handle_t arg)
+static reduct_handle_t reduct_standard_parse(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 1, "parse");
+
+    reduct_handle_t arg = argv[0];
+
     const char* str;
     size_t len;
     reduct_handle_string_data(reduct, arg, &str, &len);
     return reduct_parse(reduct, str, len, "<parse>");
 }
-REDUCT_STDLIB_WRAPPER_1(parse, reduct_stdlib_parse_impl)
 
-REDUCT_STDLIB_WRAPPER_1(run, reduct_run)
-REDUCT_STDLIB_WRAPPER_0(stdin, reduct_stdin)
-REDUCT_STDLIB_WRAPPER_0(stdout, reduct_stdout)
-REDUCT_STDLIB_WRAPPER_0(stderr, reduct_stderr)
-REDUCT_STDLIB_WRAPPER_3(open, reduct_open)
-REDUCT_STDLIB_WRAPPER_2(close, reduct_close)
-REDUCT_STDLIB_WRAPPER_3(read, reduct_read)
-REDUCT_STDLIB_WRAPPER_2(read_line, reduct_read_line)
-REDUCT_STDLIB_WRAPPER_2(read_lines, reduct_read_lines)
-REDUCT_STDLIB_WRAPPER_2(read_all, reduct_read_all)
-REDUCT_STDLIB_WRAPPER_3(write, reduct_write)
-REDUCT_STDLIB_WRAPPER_3(write_line, reduct_write_line)
-REDUCT_STDLIB_WRAPPER_2(flush, reduct_flush)
-REDUCT_STDLIB_WRAPPER_3(seek, reduct_seek)
-REDUCT_STDLIB_WRAPPER_2(tell, reduct_tell)
-REDUCT_STDLIB_WRAPPER_2(read_file, reduct_read_file)
-REDUCT_STDLIB_WRAPPER_3(write_file, reduct_write_file)
-REDUCT_STDLIB_WRAPPER_3(append_file, reduct_append_file)
-REDUCT_STDLIB_WRAPPER_2(to_file, reduct_to_file)
-REDUCT_STDLIB_WRAPPER_2(stat, reduct_stat)
-REDUCT_STDLIB_WRAPPER_2(read_dir, reduct_read_dir)
-REDUCT_STDLIB_WRAPPER_2(remove, reduct_remove)
-REDUCT_STDLIB_WRAPPER_3(rename, reduct_rename)
-REDUCT_STDLIB_WRAPPER_2(mkdir, reduct_mkdir)
-REDUCT_STDLIB_WRAPPER_1(cwd, reduct_cwd)
-REDUCT_STDLIB_WRAPPER_2(chdir, reduct_chdir)
-REDUCT_STDLIB_WRAPPER_V1(print, reduct_print)
-REDUCT_STDLIB_WRAPPER_V1(println, reduct_println)
-REDUCT_STDLIB_WRAPPER_V1(echo, reduct_echo)
-REDUCT_STDLIB_WRAPPER_1(ord, reduct_ord)
-REDUCT_STDLIB_WRAPPER_1(chr, reduct_chr)
-REDUCT_STDLIB_WRAPPER_V1(format, reduct_format)
-REDUCT_STDLIB_WRAPPER_0(now, reduct_now)
-REDUCT_STDLIB_WRAPPER_0(uptime, reduct_uptime)
-REDUCT_STDLIB_WRAPPER_0(env, reduct_env)
-REDUCT_STDLIB_WRAPPER_0(args, reduct_args)
-REDUCT_STDLIB_WRAPPER_V1(min, reduct_min)
-REDUCT_STDLIB_WRAPPER_V1(max, reduct_max)
-REDUCT_STDLIB_WRAPPER_3(clamp, reduct_clamp)
-
-REDUCT_STDLIB_WRAPPER_1(abs, reduct_abs)
-REDUCT_STDLIB_WRAPPER_1(floor, reduct_floor)
-REDUCT_STDLIB_WRAPPER_1(ceil, reduct_ceil)
-REDUCT_STDLIB_WRAPPER_1(round, reduct_round)
-REDUCT_STDLIB_WRAPPER_1(exp, reduct_exp)
-REDUCT_STDLIB_WRAPPER_1(sqrt, reduct_sqrt)
-REDUCT_STDLIB_WRAPPER_1(sin, reduct_sin)
-REDUCT_STDLIB_WRAPPER_2(pow, reduct_pow)
-
-REDUCT_STDLIB_WRAPPER_1(cos, reduct_cos)
-REDUCT_STDLIB_WRAPPER_1(tan, reduct_tan)
-REDUCT_STDLIB_WRAPPER_1(asin, reduct_asin)
-REDUCT_STDLIB_WRAPPER_1(acos, reduct_acos)
-REDUCT_STDLIB_WRAPPER_1(atan, reduct_atan)
-REDUCT_STDLIB_WRAPPER_1(sinh, reduct_sinh)
-REDUCT_STDLIB_WRAPPER_1(cosh, reduct_cosh)
-REDUCT_STDLIB_WRAPPER_1(tanh, reduct_tanh)
-REDUCT_STDLIB_WRAPPER_1(asinh, reduct_asinh)
-REDUCT_STDLIB_WRAPPER_1(acosh, reduct_acosh)
-REDUCT_STDLIB_WRAPPER_1(atanh, reduct_atanh)
-REDUCT_STDLIB_WRAPPER_2(atan2, reduct_atan2)
-REDUCT_STDLIB_WRAPPER_2(rand, reduct_rand)
-REDUCT_STDLIB_WRAPPER_1(seed, reduct_seed)
-
-reduct_handle_t reduct_stdlib_world(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+static reduct_handle_t reduct_standard_world(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    REDUCT_ERROR_ASSERT(reduct, argc == 0, "world: expected 0 argument(s), got %zu", (size_t)argc);
+    REDUCT_STANDARD_ASSERT_ARGC_EQ(reduct, argc, 0, "world!");
     (void)argv;
     return REDUCT_HANDLE_NIL(reduct);
 }
 
-REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t sets)
+REDUCT_API void reduct_standard_register(reduct_t* reduct, reduct_standard_sets_t sets)
 {
     assert(reduct != NULL);
 
-    if (sets & REDUCT_STDLIB_STATE)
+    if (sets & REDUCT_STANDARD_STATE)
     {
         static reduct_native_def_t natives[] = {
-            {"world!", reduct_stdlib_world, NULL},
+            {"world!", reduct_standard_world, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_ERROR)
+    if (sets & REDUCT_STANDARD_ERROR)
     {
         static reduct_native_def_t natives[] = {
-            {"assert!", reduct_stdlib_assert, NULL},
-            {"throw!", reduct_stdlib_throw, NULL},
-            {"try", reduct_stdlib_try, NULL},
+            {"assert!", reduct_standard_assert, NULL},
+            {"throw!", reduct_standard_throw, NULL},
+            {"try", reduct_standard_try, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_HIGHER_ORDER)
+    if (sets & REDUCT_STANDARD_HIGHER_ORDER)
     {
         static reduct_native_def_t natives[] = {
-            {"map", reduct_stdlib_map, NULL},
-            {"filter", reduct_stdlib_filter, NULL},
-            {"reduce", reduct_stdlib_reduce, NULL},
-            {"apply", reduct_stdlib_apply, NULL},
-            {"any?", reduct_stdlib_any, NULL},
-            {"all?", reduct_stdlib_all, NULL},
-            {"sort", reduct_stdlib_sort, NULL},
-            {"find", reduct_stdlib_find, NULL},
+            {"map", reduct_standard_map, NULL},
+            {"filter", reduct_standard_filter, NULL},
+            {"reduce", reduct_standard_reduce, NULL},
+            {"apply", reduct_standard_apply, NULL},
+            {"any?", reduct_standard_any, NULL},
+            {"all?", reduct_standard_all, NULL},
+            {"sort", reduct_standard_sort, NULL},
+            {"find", reduct_standard_find, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_SEQUENCES)
+    if (sets & REDUCT_STANDARD_SEQUENCES)
     {
         static reduct_native_def_t natives[] = {
-            {"len", reduct_stdlib_len, NULL},
-            {"nth", reduct_stdlib_nth, NULL},
-            {"range", reduct_stdlib_range, NULL},
-            {"repeat", reduct_stdlib_repeat, NULL},
-            {"concat", reduct_stdlib_concat, NULL},
-            {"append", reduct_stdlib_append, NULL},
-            {"prepend", reduct_stdlib_prepend, NULL},
-            {"first", reduct_stdlib_first, NULL},
-            {"last", reduct_stdlib_last, NULL},
-            {"rest", reduct_stdlib_rest, NULL},
-            {"init", reduct_stdlib_init, NULL},
-            {"slice", reduct_stdlib_slice, NULL},
-            {"assoc", reduct_stdlib_assoc, NULL},
-            {"dissoc", reduct_stdlib_dissoc, NULL},
-            {"update", reduct_stdlib_update, NULL},
-            {"index-of", reduct_stdlib_index_of, NULL},
-            {"reverse", reduct_stdlib_reverse, NULL},
-            {"flatten", reduct_stdlib_flatten, NULL},
-            {"contains?", reduct_stdlib_contains, NULL},
-            {"replace", reduct_stdlib_replace, NULL},
-            {"unique", reduct_stdlib_unique, NULL},
-            {"chunk", reduct_stdlib_chunk, NULL},
-            {"get-in", reduct_stdlib_get_in, NULL},
-            {"assoc-in", reduct_stdlib_assoc_in, NULL},
-            {"dissoc-in", reduct_stdlib_dissoc_in, NULL},
-            {"update-in", reduct_stdlib_update_in, NULL},
-            {"keys", reduct_stdlib_keys, NULL},
-            {"values", reduct_stdlib_values, NULL},
-            {"merge", reduct_stdlib_merge, NULL},
-            {"explode", reduct_stdlib_explode, NULL},
-            {"implode", reduct_stdlib_implode, NULL},
+            {"len", reduct_standard_len, NULL},
+            {"nth", reduct_standard_nth, NULL},
+            {"range", reduct_standard_range, NULL},
+            {"repeat", reduct_standard_repeat, NULL},
+            {"concat", reduct_standard_concat, NULL},
+            {"append", reduct_standard_append, NULL},
+            {"prepend", reduct_standard_prepend, NULL},
+            {"first", reduct_standard_first, NULL},
+            {"last", reduct_standard_last, NULL},
+            {"rest", reduct_standard_rest, NULL},
+            {"init", reduct_standard_init, NULL},
+            {"slice", reduct_standard_slice, NULL},
+            {"assoc", reduct_standard_assoc, NULL},
+            {"dissoc", reduct_standard_dissoc, NULL},
+            {"update", reduct_standard_update, NULL},
+            {"index-of", reduct_standard_index_of, NULL},
+            {"reverse", reduct_standard_reverse, NULL},
+            {"flatten", reduct_standard_flatten, NULL},
+            {"contains?", reduct_standard_contains, NULL},
+            {"replace", reduct_standard_replace, NULL},
+            {"unique", reduct_standard_unique, NULL},
+            {"chunk", reduct_standard_chunk, NULL},
+            {"get-in", reduct_standard_get_in, NULL},
+            {"assoc-in", reduct_standard_assoc_in, NULL},
+            {"dissoc-in", reduct_standard_dissoc_in, NULL},
+            {"update-in", reduct_standard_update_in, NULL},
+            {"keys", reduct_standard_keys, NULL},
+            {"values", reduct_standard_values, NULL},
+            {"merge", reduct_standard_merge, NULL},
+            {"explode", reduct_standard_explode, NULL},
+            {"implode", reduct_standard_implode, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_STRING)
+    if (sets & REDUCT_STANDARD_STRING)
     {
         static reduct_native_def_t natives[] = {
-            {"starts-with?", reduct_stdlib_starts_with, NULL},
-            {"ends-with?", reduct_stdlib_ends_with, NULL},
-            {"join", reduct_stdlib_join, NULL},
-            {"split", reduct_stdlib_split, NULL},
-            {"upper", reduct_stdlib_upper, NULL},
-            {"lower", reduct_stdlib_lower, NULL},
-            {"trim", reduct_stdlib_trim, NULL},
+            {"starts-with?", reduct_standard_starts_with, NULL},
+            {"ends-with?", reduct_standard_ends_with, NULL},
+            {"join", reduct_standard_join, NULL},
+            {"split", reduct_standard_split, NULL},
+            {"upper", reduct_standard_upper, NULL},
+            {"lower", reduct_standard_lower, NULL},
+            {"trim", reduct_standard_trim, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_INTROSPECTION)
+    if (sets & REDUCT_STANDARD_INTROSPECTION)
     {
         static reduct_native_def_t natives[] = {
-            {"string?", reduct_stdlib_is_string, NULL},
-            {"number?", reduct_stdlib_is_number, NULL},
-            {"lambda?", reduct_stdlib_is_lambda, NULL},
-            {"native?", reduct_stdlib_is_native, NULL},
-            {"callable?", reduct_stdlib_is_callable, NULL},
-            {"list?", reduct_stdlib_is_list, NULL},
-            {"empty?", reduct_stdlib_is_empty, NULL},
-            {"nil?", reduct_stdlib_is_nil, NULL},
-            {"exact==", reduct_stdlib_exact_eq, NULL},
-            {"exact!=", reduct_stdlib_exact_neq, NULL},
+            {"string?", reduct_standard_is_string, NULL},
+            {"number?", reduct_standard_is_number, NULL},
+            {"lambda?", reduct_standard_is_lambda, NULL},
+            {"native?", reduct_standard_is_native, NULL},
+            {"callable?", reduct_standard_is_callable, NULL},
+            {"list?", reduct_standard_is_list, NULL},
+            {"empty?", reduct_standard_is_empty, NULL},
+            {"nil?", reduct_standard_is_nil, NULL},
+            {"exact==", reduct_standard_exact_equal, NULL},
+            {"exact!=", reduct_standard_exact_not_equal, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_TYPE_CASTING)
+    if (sets & REDUCT_STANDARD_TYPE_CASTING)
     {
         static reduct_native_def_t natives[] = {
-            {"number", reduct_stdlib_number, NULL},
-            {"string", reduct_stdlib_string, NULL},
+            {"number", reduct_standard_number, NULL},
+            {"string", reduct_standard_string, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_IO)
+    if (sets & REDUCT_STANDARD_IO)
     {
         static reduct_native_def_t natives[] = {
-            {"stdin", reduct_stdlib_stdin, NULL},
-            {"stdout", reduct_stdlib_stdout, NULL},
-            {"stderr", reduct_stdlib_stderr, NULL},
-            {"open!", reduct_stdlib_open, NULL},
-            {"close!", reduct_stdlib_close, NULL},
-            {"read!", reduct_stdlib_read, NULL},
-            {"read-line!", reduct_stdlib_read_line, NULL},
-            {"read-lines!", reduct_stdlib_read_lines, NULL},
-            {"read-all!", reduct_stdlib_read_all, NULL},
-            {"write!", reduct_stdlib_write, NULL},
-            {"write-line!", reduct_stdlib_write_line, NULL},
-            {"flush!", reduct_stdlib_flush, NULL},
-            {"seek!", reduct_stdlib_seek, NULL},
-            {"tell!", reduct_stdlib_tell, NULL},
-            {"read-file!", reduct_stdlib_read_file, NULL},
-            {"write-file!", reduct_stdlib_write_file, NULL},
-            {"append-file!", reduct_stdlib_append_file, NULL},
-            {"to-file!", reduct_stdlib_to_file, NULL},
-            {"stat!", reduct_stdlib_stat, NULL},
-            {"read-dir!", reduct_stdlib_read_dir, NULL},
-            {"remove!", reduct_stdlib_remove, NULL},
-            {"rename!", reduct_stdlib_rename, NULL},
-            {"mkdir!", reduct_stdlib_mkdir, NULL},
-            {"cwd!", reduct_stdlib_cwd, NULL},
-            {"chdir!", reduct_stdlib_chdir, NULL},
-            {"print!", reduct_stdlib_print, NULL},
-            {"println!", reduct_stdlib_println, NULL},
-            {"echo!", reduct_stdlib_echo, NULL},
+            {"stdin", reduct_standard_stdin, NULL},
+            {"stdout", reduct_standard_stdout, NULL},
+            {"stderr", reduct_standard_stderr, NULL},
+            {"open!", reduct_standard_open, NULL},
+            {"close!", reduct_standard_close, NULL},
+            {"read!", reduct_standard_read, NULL},
+            {"read-line!", reduct_standard_read_line, NULL},
+            {"read-lines!", reduct_standard_read_lines, NULL},
+            {"read-all!", reduct_standard_read_all, NULL},
+            {"write!", reduct_standard_write, NULL},
+            {"write-line!", reduct_standard_write_line, NULL},
+            {"flush!", reduct_standard_flush, NULL},
+            {"seek!", reduct_standard_seek, NULL},
+            {"tell!", reduct_standard_tell, NULL},
+            {"read-file!", reduct_standard_read_file, NULL},
+            {"write-file!", reduct_standard_write_file, NULL},
+            {"append-file!", reduct_standard_append_file, NULL},
+            {"to-file!", reduct_standard_to_file, NULL},
+            {"stat!", reduct_standard_stat, NULL},
+            {"read-dir!", reduct_standard_read_dir, NULL},
+            {"remove!", reduct_standard_remove, NULL},
+            {"rename!", reduct_standard_rename, NULL},
+            {"mkdir!", reduct_standard_mkdir, NULL},
+            {"cwd!", reduct_standard_cwd, NULL},
+            {"chdir!", reduct_standard_chdir, NULL},
+            {"print!", reduct_standard_print, NULL},
+            {"println!", reduct_standard_println, NULL},
+            {"echo!", reduct_standard_echo, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_SYSTEM)
+    if (sets & REDUCT_STANDARD_SYSTEM)
     {
         static reduct_native_def_t natives[] = {
-            {"eval", reduct_stdlib_eval, NULL},
-            {"parse", reduct_stdlib_parse, NULL},
-            {"run", reduct_stdlib_run, NULL},
-            {"ord", reduct_stdlib_ord, NULL},
-            {"chr", reduct_stdlib_chr, NULL},
-            {"format", reduct_stdlib_format, NULL},
-            {"now!", reduct_stdlib_now, NULL},
-            {"uptime!", reduct_stdlib_uptime, NULL},
-            {"env!", reduct_stdlib_env, NULL},
-            {"args!", reduct_stdlib_args, NULL},
+            {"eval", reduct_standard_eval, NULL},
+            {"parse", reduct_standard_parse, NULL},
+            {"run", reduct_standard_run, NULL},
+            {"ord", reduct_standard_ord, NULL},
+            {"chr", reduct_standard_chr, NULL},
+            {"format", reduct_standard_format, NULL},
+            {"now!", reduct_standard_now, NULL},
+            {"uptime!", reduct_standard_uptime, NULL},
+            {"env!", reduct_standard_env, NULL},
+            {"args!", reduct_standard_args, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
-    if (sets & REDUCT_STDLIB_MATH)
+    if (sets & REDUCT_STANDARD_MATH)
     {
         static reduct_native_def_t natives[] = {
-            {"min", reduct_stdlib_min, NULL},
-            {"max", reduct_stdlib_max, NULL},
-            {"clamp", reduct_stdlib_clamp, NULL},
-            {"abs", reduct_stdlib_abs, NULL},
-            {"floor", reduct_stdlib_floor, NULL},
-            {"ceil", reduct_stdlib_ceil, NULL},
-            {"round", reduct_stdlib_round, NULL},
-            {"pow", reduct_stdlib_pow, NULL},
-            {"exp", reduct_stdlib_exp, NULL},
-            {"log", reduct_stdlib_log, NULL},
-            {"sqrt", reduct_stdlib_sqrt, NULL},
-            {"sin", reduct_stdlib_sin, NULL},
-            {"cos", reduct_stdlib_cos, NULL},
-            {"tan", reduct_stdlib_tan, NULL},
-            {"asin", reduct_stdlib_asin, NULL},
-            {"acos", reduct_stdlib_acos, NULL},
-            {"atan", reduct_stdlib_atan, NULL},
-            {"atan2", reduct_stdlib_atan2, NULL},
-            {"sinh", reduct_stdlib_sinh, NULL},
-            {"cosh", reduct_stdlib_cosh, NULL},
-            {"tanh", reduct_stdlib_tanh, NULL},
-            {"asinh", reduct_stdlib_asinh, NULL},
-            {"acosh", reduct_stdlib_acosh, NULL},
-            {"atanh", reduct_stdlib_atanh, NULL},
-            {"rand!", reduct_stdlib_rand, NULL},
-            {"seed!", reduct_stdlib_seed, NULL},
+            {"min", reduct_standard_min, NULL},
+            {"max", reduct_standard_max, NULL},
+            {"clamp", reduct_standard_clamp, NULL},
+            {"abs", reduct_standard_abs, NULL},
+            {"floor", reduct_standard_floor, NULL},
+            {"ceil", reduct_standard_ceil, NULL},
+            {"round", reduct_standard_round, NULL},
+            {"pow", reduct_standard_pow, NULL},
+            {"exp", reduct_standard_exp, NULL},
+            {"log", reduct_standard_log, NULL},
+            {"sqrt", reduct_standard_sqrt, NULL},
+            {"sin", reduct_standard_sin, NULL},
+            {"cos", reduct_standard_cos, NULL},
+            {"tan", reduct_standard_tan, NULL},
+            {"asin", reduct_standard_asin, NULL},
+            {"acos", reduct_standard_acos, NULL},
+            {"atan", reduct_standard_atan, NULL},
+            {"atan2", reduct_standard_atan2, NULL},
+            {"sinh", reduct_standard_sinh, NULL},
+            {"cosh", reduct_standard_cosh, NULL},
+            {"tanh", reduct_standard_tanh, NULL},
+            {"asinh", reduct_standard_asinh, NULL},
+            {"acosh", reduct_standard_acosh, NULL},
+            {"atanh", reduct_standard_atanh, NULL},
+            {"rand!", reduct_standard_rand, NULL},
+            {"seed!", reduct_standard_seed, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }

@@ -120,6 +120,18 @@ REDUCT_API reduct_list_t* reduct_list_new_alist_entries(struct reduct* reduct, s
     const reduct_list_entry_t* entries);
 
 /**
+ * @brief Merge association lists into one, later entries replacing earlier ones with an equal key.
+ *
+ * Entries that are not key-value pairs are skipped, as are arguments that are not lists.
+ *
+ * @param reduct Pointer to the Reduct structure.
+ * @param count Number of lists to merge.
+ * @param lists Array of list handles.
+ * @return A handle to the merged association list.
+ */
+REDUCT_API reduct_handle_t reduct_list_merge(struct reduct* reduct, size_t count, reduct_handle_t* lists);
+
+/**
  * @brief Create a new list by slicing an existing list.
  *
  * @param reduct Pointer to the Reduct structure.

@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "standard_internal.h"
+
 REDUCT_API void reduct_optimize_global_init(reduct_optimize_global_t* global)
 {
     assert(global != NULL);
@@ -579,14 +581,6 @@ static bool reduct_optimize_is_const(reduct_t* reduct, reduct_rvsdg_origin_t* or
     return REDUCT_HANDLE_TO_NUMBER(constant) == value;
 }
 
-reduct_handle_t reduct_stdlib_merge(reduct_t* reduct, size_t argc, reduct_handle_t* argv);
-reduct_handle_t reduct_stdlib_get_in(reduct_t* reduct, size_t argc, reduct_handle_t* argv);
-reduct_handle_t reduct_stdlib_assoc_in(reduct_t* reduct, size_t argc, reduct_handle_t* argv);
-reduct_handle_t reduct_stdlib_dissoc_in(reduct_t* reduct, size_t argc, reduct_handle_t* argv);
-reduct_handle_t reduct_stdlib_update_in(reduct_t* reduct, size_t argc, reduct_handle_t* argv);
-reduct_handle_t reduct_stdlib_keys(reduct_t* reduct, size_t argc, reduct_handle_t* argv);
-reduct_handle_t reduct_stdlib_nth(reduct_t* reduct, size_t argc, reduct_handle_t* argv);
-
 static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inner(reduct_t* reduct,
     reduct_rvsdg_node_t* node)
 {
@@ -605,7 +599,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
     }
 
     reduct_native_fn function = REDUCT_HANDLE_TO_NATIVE(callable->constant)->function;
-    if (function == reduct_stdlib_merge)
+    if (function == reduct_standard_merge)
     {
         reduct_rvsdg_user_t* input = reduct_rvsdg_node_input(node, 1);
         if (input == NULL)
@@ -631,12 +625,12 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
             i++;
         }
 
-        reduct_handle_t result = reduct_stdlib_merge(reduct, node->inputCount - 1, &args[0]);
+        reduct_handle_t result = reduct_standard_merge(reduct, node->inputCount - 1, &args[0]);
         REDUCT_SCRATCH_PUT(reduct, args);
 
         return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
-    if (function == reduct_stdlib_get_in)
+    if (function == reduct_standard_get_in)
     {
         reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
         reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_input_node(node, 2);
@@ -670,7 +664,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
         reduct_handle_t result = miss ? defaultVal : value;
         return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
-    if (function == reduct_stdlib_assoc_in)
+    if (function == reduct_standard_assoc_in)
     {
         reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
         reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_input_node(node, 2);
@@ -701,10 +695,11 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
             return NULL;
         }
 
-        reduct_handle_t result = reduct_assoc_in(reduct, alist, pathNode->constant, valueNode->constant);
+        reduct_handle_t args[3] = {alist, pathNode->constant, valueNode->constant};
+        reduct_handle_t result = reduct_standard_assoc_in(reduct, 3, args);
         return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
-    if (function == reduct_stdlib_dissoc_in)
+    if (function == reduct_standard_dissoc_in)
     {
         reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
         reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_input_node(node, 2);
@@ -733,10 +728,11 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
             return NULL;
         }
 
-        reduct_handle_t result = reduct_dissoc_in(reduct, alist, pathNode->constant);
+        reduct_handle_t args[2] = {alist, pathNode->constant};
+        reduct_handle_t result = reduct_standard_dissoc_in(reduct, 2, args);
         return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
-    if (function == reduct_stdlib_update_in)
+    if (function == reduct_standard_update_in)
     {
         reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
         reduct_rvsdg_node_t* pathNode = reduct_rvsdg_node_input_node(node, 2);
@@ -761,10 +757,11 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
             return NULL;
         }
 
-        reduct_handle_t result = reduct_update_in(reduct, alist, pathNode->constant, callableNode->constant);
+        reduct_handle_t args[3] = {alist, pathNode->constant, callableNode->constant};
+        reduct_handle_t result = reduct_standard_update_in(reduct, 3, args);
         return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
-    if (function == reduct_stdlib_keys)
+    if (function == reduct_standard_keys)
     {
         reduct_rvsdg_node_t* alistNode = reduct_rvsdg_node_input_node(node, 1);
 
@@ -774,12 +771,12 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
         }
 
         reduct_handle_t alist = reduct_optimize_alist_partial_from_node(reduct, alistNode);
-        reduct_handle_t result = reduct_keys(reduct, alist);
+        reduct_handle_t result = reduct_standard_keys(reduct, 1, &alist);
         return reduct_optimize_handle_to_origin(reduct, result, node->region);
     }
 
     // Handles other cases where enough, but not all, information is available at compile time.
-    if (function == reduct_stdlib_nth)
+    if (function == reduct_standard_nth)
     {
         reduct_rvsdg_node_t* handleNode = reduct_rvsdg_node_input_node(node, 1);
         reduct_rvsdg_node_t* indexNode = reduct_rvsdg_node_input_node(node, 2);
