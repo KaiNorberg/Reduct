@@ -61,7 +61,7 @@ static void reduct_cli_print_usage(FILE* file, const char* program)
     fprintf(file, "\nEnvironment:\n");
     fprintf(file, "  REDUCT_PATH        Module search directories, separated by ':' or ';'\n");
     fprintf(file,
-        "\nEverything after the input belongs to the program and is available as (args!). Options come before it.\n");
+        "\nEverything passed after the last argument will be passed to the program as its `(args!)`.\n");
 }
 
 static void reduct_cli_report_timings(double parse, double compile, double evaluate)
@@ -312,7 +312,7 @@ static char* reduct_cli_read_stdin(size_t* length)
         return NULL;
     }
 
-    for (;;)
+    while (true)
     {
         if (used == capacity)
         {

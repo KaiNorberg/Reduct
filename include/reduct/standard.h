@@ -34,6 +34,7 @@ typedef enum
     REDUCT_STDLIB_TYPE_CASTING = (1 << 6),
     REDUCT_STDLIB_SYSTEM = (1 << 7),
     REDUCT_STDLIB_MATH = (1 << 8),
+    REDUCT_STDLIB_IO = (1 << 9),
     REDUCT_STDLIB_ALL = 0xFFFF,
 } reduct_stdlib_sets_t;
 
@@ -111,13 +112,46 @@ REDUCT_API reduct_handle_t reduct_is_empty(struct reduct* reduct, size_t argc, r
 REDUCT_API reduct_handle_t reduct_is_nil(struct reduct* reduct, size_t argc, reduct_handle_t* argv);
 
 REDUCT_API reduct_handle_t reduct_run(struct reduct* reduct, reduct_handle_t handle);
-REDUCT_API reduct_handle_t reduct_read_file(struct reduct* reduct, reduct_handle_t path);
+
+REDUCT_API reduct_handle_t reduct_stdin(struct reduct* reduct);
+REDUCT_API reduct_handle_t reduct_stdout(struct reduct* reduct);
+REDUCT_API reduct_handle_t reduct_stderr(struct reduct* reduct);
+
+REDUCT_API reduct_handle_t reduct_open(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
+    reduct_handle_t mode);
+REDUCT_API reduct_handle_t reduct_close(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream);
+REDUCT_API reduct_handle_t reduct_read(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
+    reduct_handle_t count);
+REDUCT_API reduct_handle_t reduct_read_line(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream);
+REDUCT_API reduct_handle_t reduct_read_lines(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream);
+REDUCT_API reduct_handle_t reduct_read_all(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream);
+REDUCT_API reduct_handle_t reduct_write(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
+    reduct_handle_t content);
+REDUCT_API reduct_handle_t reduct_write_line(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
+    reduct_handle_t content);
+REDUCT_API reduct_handle_t reduct_flush(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream);
+REDUCT_API reduct_handle_t reduct_seek(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
+    reduct_handle_t offset);
+REDUCT_API reduct_handle_t reduct_tell(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream);
+
+REDUCT_API reduct_handle_t reduct_read_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path);
 REDUCT_API reduct_handle_t reduct_write_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
     reduct_handle_t content);
-REDUCT_API reduct_handle_t reduct_read_char(struct reduct* reduct);
-REDUCT_API reduct_handle_t reduct_read_line(struct reduct* reduct);
+REDUCT_API reduct_handle_t reduct_append_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
+    reduct_handle_t content);
+REDUCT_API reduct_handle_t reduct_to_file(struct reduct* reduct, reduct_handle_t content, reduct_handle_t path);
+REDUCT_API reduct_handle_t reduct_stat(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path);
+REDUCT_API reduct_handle_t reduct_read_dir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path);
+REDUCT_API reduct_handle_t reduct_remove(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path);
+REDUCT_API reduct_handle_t reduct_rename(struct reduct* reduct, reduct_handle_t state, reduct_handle_t from,
+    reduct_handle_t to);
+REDUCT_API reduct_handle_t reduct_mkdir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path);
+REDUCT_API reduct_handle_t reduct_cwd(struct reduct* reduct, reduct_handle_t state);
+REDUCT_API reduct_handle_t reduct_chdir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path);
+
 REDUCT_API reduct_handle_t reduct_print(struct reduct* reduct, size_t argc, reduct_handle_t* argv);
 REDUCT_API reduct_handle_t reduct_println(struct reduct* reduct, size_t argc, reduct_handle_t* argv);
+REDUCT_API reduct_handle_t reduct_echo(struct reduct* reduct, size_t argc, reduct_handle_t* argv);
 REDUCT_API reduct_handle_t reduct_ord(struct reduct* reduct, reduct_handle_t handle);
 REDUCT_API reduct_handle_t reduct_chr(struct reduct* reduct, reduct_handle_t handle);
 REDUCT_API reduct_handle_t reduct_format(struct reduct* reduct, size_t argc, reduct_handle_t* argv);

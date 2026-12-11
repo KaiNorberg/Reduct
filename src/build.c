@@ -1067,8 +1067,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_list(reduct_builder_t
 
     if (REDUCT_HANDLE_IS_STRING(head))
     {
-        reduct_native_resolution_t resolution = reduct_native_resolve(builder->reduct,
-            REDUCT_HANDLE_TO_STRING(head));
+        reduct_native_resolution_t resolution = reduct_native_resolve(builder->reduct, REDUCT_HANDLE_TO_STRING(head));
         if (resolution.intrinsic != NULL)
         {
             return resolution.intrinsic(builder, list);

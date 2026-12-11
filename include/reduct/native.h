@@ -34,8 +34,8 @@ struct reduct_native_entry;
  */
 typedef struct reduct_native_def
 {
-    const char* name;                     ///< The name the function is registered under.
-    reduct_native_fn nativeFn;            ///< The function called at runtime, may be `NULL`.
+    const char* name;                       ///< The name the function is registered under.
+    reduct_native_fn nativeFn;              ///< The function called at runtime, may be `NULL`.
     reduct_native_intrinsic_fn intrinsicFn; ///< The function called during compilation, may be `NULL`.
 } reduct_native_def_t;
 
@@ -49,7 +49,7 @@ typedef struct reduct_native_def
  */
 typedef struct reduct_native
 {
-    uint32_t length;           ///< Always zero, a native has no elements (must be first, see the `reduct_item_t` structure).
+    uint32_t length; ///< Always zero, a native has no elements (must be first, see the `reduct_item_t` structure).
     reduct_native_fn function; ///< The C function called when the native is called.
     char* name;                ///< The name of the native, `NULL` if it is anonymous.
     uint32_t nameLength;       ///< The length of the name, zero if it is anonymous.
@@ -124,7 +124,7 @@ REDUCT_API reduct_native_t* reduct_native_new(struct reduct* reduct, reduct_nati
  */
 typedef struct reduct_native_resolution
 {
-    reduct_handle_t native;                ///< The native value, `REDUCT_HANDLE_NONE` if the name has no runtime function.
+    reduct_handle_t native; ///< The native value, `REDUCT_HANDLE_NONE` if the name has no runtime function.
     reduct_native_intrinsic_fn intrinsic; ///< The intrinsic that compiles calls to the name, `NULL` if it has none.
 } reduct_native_resolution_t;
 

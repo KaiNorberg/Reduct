@@ -49,6 +49,7 @@ REDUCT_API reduct_t* reduct_new(void)
     reduct_schema_global_init(&global->schema);
     reduct_optimize_global_init(&global->optimize);
     reduct_task_global_init(&global->task);
+    reduct_io_global_init(&global->io);
 
     for (size_t i = 0; i < global->threadCount; i++)
     {
@@ -127,6 +128,7 @@ REDUCT_API void reduct_free(reduct_t* reduct)
         reduct_eval_local_deinit(&thread->eval);
     }
 
+    reduct_io_global_deinit(&global->io);
     reduct_module_global_deinit(&global->module);
 
     free(global->threads);

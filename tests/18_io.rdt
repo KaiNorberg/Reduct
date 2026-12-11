@@ -1,0 +1,115 @@
+(def dir "tests/.io")
+(def file (concat dir "/a.txt"))
+(def copy (concat dir "/b.txt"))
+(def lines-file (concat dir "/lines.txt"))
+
+(def attempt (lambda (world callable)
+    (try callable (lambda (err) world))))
+
+(def cleanup (lambda (world names)
+    (reduce names world (lambda (w name)
+        (attempt w (lambda () (remove! w (concat dir "/" name))))))
+))
+
+(def made (-> (world!)
+    (cleanup (list "a.txt" "b.txt" "c.txt" "d.txt" "lines.txt"))
+    (attempt (lambda () (remove! (world!) dir)))
+    (mkdir! dir)))
+
+(def checked (assert! made (== (get-in (stat! made dir) "type") "directory")
+    "mkdir! should create a directory that stat! then reports"))
+
+(def read-one (-> checked (write-file! file "hello") (read-file! file)))
+(def still-hello (assert! read-one (== read-one "hello")
+    "a read must see the write that comes before it in the chain"))
+
+(def read-two (-> still-hello (append-file! file " world") (read-file! file)))
+(def appended (assert! read-two (== read-two "hello world") "append-file! should append to the end of a file"))
+
+(def read-three (-> appended (upper) (to-file! copy) (read-file! copy)))
+(def piped (assert! read-three (== read-three "HELLO WORLD") "to-file! should write the threaded value and pass it on"))
+
+(def missing (stat! piped (concat dir "/missing.txt")))
+(def absent (assert! missing (nil? missing) "stat! should return nil for a path that is missing"))
+
+(def written-lines (write-file! absent lines-file "one\ntwo\nthree\n"))
+(def in (open! written-lines lines-file "r"))
+(def lines (read-lines! in in))
+(def listed (assert! lines (== lines (list "one" "two" "three")) "read-lines! should read every line of a file"))
+(def closed (close! listed in))
+
+(def in-again (open! closed lines-file "r"))
+(def first-line (read-line! in-again in-again))
+(def remainder (read-all! first-line in-again))
+(def read-some (assert! remainder (== (list first-line remainder) (list "one" "two\nthree\n"))
+    "read-line! should read the first line and read-all! everything that is left"))
+(def closed-again (close! read-some in-again))
+
+(def in-third (open! closed-again lines-file "r"))
+(def head (read! in-third in-third 4))
+(def position (tell! head in-third))
+(def rewound (seek! position in-third 0))
+(def again (read-line! rewound in-third))
+(def nothing (read! again in-third 0))
+(def closed-third (close! nothing in-third))
+(def positioned (assert! closed-third (== (list head position rewound again nothing) (list "one\n" 4 0 "one" ""))
+    "read!, tell! and seek! should track the position of a stream"))
+
+(def first-descriptor (open! positioned lines-file "r"))
+(def second-descriptor (open! first-descriptor lines-file "r"))
+(def second-line (read-line! second-descriptor second-descriptor))
+(def both-closed (close! (close! second-line first-descriptor) second-descriptor))
+(def independent (assert! both-closed (== (list (!= first-descriptor second-descriptor) second-line) (list true "one"))
+    "opening a file twice should give two descriptors that read from the start"))
+
+(def out (open! independent (concat dir "/c.txt") "w"))
+(def wrote-line (write-line! out out "first"))
+(def wrote-line-again (write-line! wrote-line out "second"))
+(def out-closed (close! wrote-line-again out))
+(def written (read-file! out-closed (concat dir "/c.txt")))
+(def lines-written (assert! written (== written "first\nsecond\n")
+    "write-line! should write the content and a newline"))
+
+(def listing (read-dir! lines-written dir))
+(def listed-dir (assert! listing (== listing (list "a.txt" "b.txt" "c.txt" "lines.txt"))
+    "read-dir! should list the entries of a directory"))
+
+(def renamed (rename! listed-dir (concat dir "/c.txt") (concat dir "/d.txt")))
+(def after-rename (read-dir! renamed dir))
+(def renamed-check (assert! after-rename (contains? after-rename "d.txt") "rename! should rename a file"))
+
+(def removed (remove! renamed-check (concat dir "/d.txt")))
+(def after-remove (read-dir! removed dir))
+(def removed-check (assert! after-remove (not (contains? after-remove "d.txt")) "remove! should delete a file"))
+
+(def failed-open (assert! removed-check
+    (== (try (lambda () (open! (world!) (concat dir "/missing.txt") "r")) (lambda (err) "failed")) "failed")
+    "opening a file that does not exist should fail"))
+
+(def failed-read (assert! failed-open
+    (== (try (lambda () (read! (world!) 12345 1)) (lambda (err) "failed")) "failed")
+    "reading a descriptor that is not open should fail"))
+
+(def failed-close (assert! failed-read
+    (== (try (lambda () (close! (world!) (stdout))) (lambda (err) "failed")) "failed")
+    "closing a standard stream should fail"))
+
+(def failed-mode (assert! failed-close
+    (== (try (lambda () (open! (world!) file "q")) (lambda (err) "failed")) "failed")
+    "opening a file with a mode that does not exist should fail"))
+
+(def failed-loudly failed-mode)
+
+(def here (cwd! failed-loudly))
+(def entered (chdir! here dir))
+(def inside (cwd! entered))
+(def returned (chdir! inside here))
+(def back (cwd! returned))
+(def moved (assert! back (== (list (ends-with? inside ".io") (== back here)) (list true true))
+    "chdir! should change the working directory, and cwd! should report it"))
+
+(def cleaned (-> moved
+    (cleanup (list "a.txt" "b.txt" "c.txt" "d.txt" "lines.txt"))
+    (remove! dir)))
+
+(assert! cleaned (nil? (stat! cleaned dir)) "the test directory should be gone")

@@ -8,6 +8,7 @@
 #include <reduct/eval.h>
 #include <reduct/gc.h>
 #include <reduct/handle.h>
+#include <reduct/io.h>
 #include <reduct/item.h>
 #include <reduct/native.h>
 #include <reduct/number.h>
@@ -82,41 +83,24 @@ REDUCT_API reduct_handle_t reduct_try(reduct_t* reduct, reduct_handle_t callable
     return reduct_eval_call(reduct, catchFn, 1, &msg);
 }
 
-#define REDUCT_STANDARD_PARALLEL_MIN 128    ///< The minimum number of items before a list is processed in parallel.
-#define REDUCT_STANDARD_CHUNKS_PER_THREAD 4 ///< The number of chunks the work is split into, per thread.
-#define REDUCT_STANDARD_CHUNK_MIN 16        ///< The minimum number of items processed by a single task.
+#define REDUCT_STANDARD_PARALLEL_MIN 128   
+#define REDUCT_STANDARD_CHUNKS_PER_THREAD 4 
+#define REDUCT_STANDARD_CHUNK_MIN 16        
 
-/**
- * @brief A task processing a contiguous range of a list.
- *
- * Rather than spawning one task per item, the work is split into a handful of chunks which each process a range of
- * items. This keeps the number of tasks proportional to the number of threads instead of the length of the list.
- *
- * @struct reduct_standard_task_t
- */
 typedef struct
 {
-    reduct_task_id_t id;      ///< The ID of the scheduled task, or `REDUCT_TASK_ID_INVALID` if run inline.
-    reduct_list_t* source;    ///< The list being processed.
-    reduct_handle_t callable; ///< The callable applied to each item.
-    reduct_handle_t* results; ///< Scratch buffer receiving the results, indexed by the item index.
-    size_t start;             ///< The index of the first item processed by this task.
-    size_t end;               ///< The index one past the last item processed by this task.
-    size_t count;             ///< The number of results written, see the worker of each operation for the meaning.
-    size_t match;             ///< The index of the first matching item, or `SIZE_MAX` if none matched.
-    reduct_error_t* error;    ///< The error of the first failing task.
-    _Atomic(bool)* failed;    ///< Whether a task has already reported an error.
+    reduct_task_id_t id;
+    reduct_list_t* source;
+    reduct_handle_t callable;
+    reduct_handle_t* results;
+    size_t start;
+    size_t end;
+    size_t count;
+    size_t match;
+    reduct_error_t* error;
+    _Atomic(bool)* failed;
 } reduct_standard_task_t;
 
-/**
- * @brief Report the error of a task.
- *
- * Only the first failing task of a batch is recorded, the comparison is atomic so that two tasks failing at the same
- * time can not write to the error concurrently.
- *
- * @param task The task that failed.
- * @param error The error raised by the task.
- */
 static void reduct_standard_task_fail(reduct_standard_task_t* task, reduct_error_t* error)
 {
     if (REDUCT_ERROR_SUCCESS(error))
@@ -132,13 +116,6 @@ static void reduct_standard_task_fail(reduct_standard_task_t* task, reduct_error
     }
 }
 
-/**
- * @brief Compute the number of items a single task should process.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param length The length of the list being processed.
- * @return The number of items per task.
- */
 static size_t reduct_standard_chunk_size(reduct_t* reduct, size_t length)
 {
     size_t chunks = (size_t)reduct->global->threadCount * REDUCT_STANDARD_CHUNKS_PER_THREAD;
@@ -149,18 +126,6 @@ static size_t reduct_standard_chunk_size(reduct_t* reduct, size_t length)
     return REDUCT_MAX(chunkSize, REDUCT_STANDARD_CHUNK_MIN);
 }
 
-/**
- * @brief Initialize a task.
- *
- * @param task The task to initialize.
- * @param source The list being processed.
- * @param callable The callable applied to each item.
- * @param results Scratch buffer receiving the results, can be `NULL` if unused.
- * @param start The index of the first item processed by the task.
- * @param end The index one past the last item processed by the task.
- * @param error The error to report a failure to.
- * @param failed The flag tracking whether a task has already failed.
- */
 static void reduct_standard_task_init(reduct_standard_task_t* task, reduct_list_t* source, reduct_handle_t callable,
     reduct_handle_t* results, size_t start, size_t end, reduct_error_t* error, _Atomic(bool)* failed)
 {
@@ -175,13 +140,6 @@ static void reduct_standard_task_init(reduct_standard_task_t* task, reduct_list_
     task->failed = failed;
 }
 
-/**
- * @brief Schedule a task, or run it inline if the task queue is full.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param task The task to run.
- * @param func The worker function of the task.
- */
 static void reduct_standard_task_dispatch(reduct_t* reduct, reduct_standard_task_t* task,
     void (*func)(reduct_t* reduct, void* arg))
 {
@@ -192,12 +150,6 @@ static void reduct_standard_task_dispatch(reduct_t* reduct, reduct_standard_task
     }
 }
 
-/**
- * @brief Worker applying the callable to each item of a chunk and storing the results.
- *
- * @param reduct Pointer to the Reduct structure of the worker.
- * @param arg Pointer to the `reduct_standard_task_t` to run.
- */
 static void reduct_standard_map_worker(reduct_t* reduct, void* arg)
 {
     reduct_standard_task_t* task = (reduct_standard_task_t*)arg;
@@ -219,15 +171,6 @@ static void reduct_standard_map_worker(reduct_t* reduct, void* arg)
     reduct_standard_task_fail(task, &error);
 }
 
-/**
- * @brief Worker applying the callable to each item of a chunk and storing the items that satisfy it.
- *
- * The kept items of a chunk are written to the front of the chunk's range in the results buffer, `count` is the number
- * of items kept.
- *
- * @param reduct Pointer to the Reduct structure of the worker.
- * @param arg Pointer to the `reduct_standard_task_t` to run.
- */
 static void reduct_standard_filter_worker(reduct_t* reduct, void* arg)
 {
     reduct_standard_task_t* task = (reduct_standard_task_t*)arg;
@@ -249,12 +192,6 @@ static void reduct_standard_filter_worker(reduct_t* reduct, void* arg)
     reduct_standard_task_fail(task, &error);
 }
 
-/**
- * @brief Worker searching a chunk for the first item satisfying the callable.
- *
- * @param reduct Pointer to the Reduct structure of the worker.
- * @param arg Pointer to the `reduct_standard_task_t` to run.
- */
 static void reduct_standard_find_worker(reduct_t* reduct, void* arg)
 {
     reduct_standard_task_t* task = (reduct_standard_task_t*)arg;
@@ -2165,7 +2102,6 @@ REDUCT_API reduct_handle_t reduct_split(reduct_t* reduct, reduct_handle_t srcHan
         return REDUCT_HANDLE_FROM_LIST(resultList);
     }
 
-    // A separator that is longer than the source can never match, the whole source is the only part.
     if (sepLen > srcLen)
     {
         reduct_list_t* resultList = reduct_list_new(reduct, 1);
@@ -2340,43 +2276,423 @@ REDUCT_API reduct_handle_t reduct_run(struct reduct* reduct, reduct_handle_t han
     return reduct_eval(reduct, ast);
 }
 
-REDUCT_API reduct_handle_t reduct_read_file(struct reduct* reduct, reduct_handle_t path)
+static void reduct_standard_io_string(reduct_t* reduct, reduct_handle_t handle, const char** str, size_t* len)
+{
+    REDUCT_ERROR_ASSERT_AT(reduct, handle, REDUCT_HANDLE_IS_STRING(handle), "expected a string, got %s",
+        REDUCT_HANDLE_GET_TYPE_STRING(handle));
+
+    reduct_handle_string_data(reduct, handle, str, len);
+}
+
+static void reduct_standard_io_path(reduct_t* reduct, reduct_handle_t handle, const char** str, size_t* len)
+{
+    REDUCT_ERROR_ASSERT_AT(reduct, handle, REDUCT_HANDLE_IS_STRING(handle), "expected a path, got %s",
+        REDUCT_HANDLE_GET_TYPE_STRING(handle));
+
+    reduct_handle_string_data(reduct, handle, str, len);
+}
+
+static reduct_io_descriptor_t reduct_standard_io_descriptor(reduct_t* reduct, reduct_handle_t handle)
+{
+    REDUCT_ERROR_ASSERT_AT(reduct, handle, REDUCT_HANDLE_IS_NUMBER(handle), "expected a descriptor, got %s",
+        REDUCT_HANDLE_GET_TYPE_STRING(handle));
+
+    const double number = REDUCT_HANDLE_TO_NUMBER(handle);
+    REDUCT_ERROR_ASSERT_AT(reduct, handle, number >= 0.0 && number < 4294967296.0 && number == floor(number),
+        "expected a descriptor, got %g", number);
+
+    return (reduct_io_descriptor_t)number;
+}
+
+static uint64_t reduct_standard_io_integer(reduct_t* reduct, reduct_handle_t handle, const char* what)
+{
+    REDUCT_ERROR_ASSERT_AT(reduct, handle, REDUCT_HANDLE_IS_NUMBER(handle), "%s: expected a number, got %s", what,
+        REDUCT_HANDLE_GET_TYPE_STRING(handle));
+
+    const double number = REDUCT_HANDLE_TO_NUMBER(handle);
+    REDUCT_ERROR_ASSERT_AT(reduct, handle, number >= 0.0 && number < 18446744073709551616.0 && number == floor(number),
+        "%s: expected a non-negative integer, got %g", what, number);
+
+    return (uint64_t)number;
+}
+
+static reduct_io_mode_t reduct_standard_io_mode(reduct_t* reduct, reduct_handle_t handle, const char* str, size_t len)
+{
+    if (len == 1)
+    {
+        switch (str[0])
+        {
+        case 'r':
+            return REDUCT_IO_MODE_READ;
+        case 'w':
+            return REDUCT_IO_MODE_WRITE;
+        case 'a':
+            return REDUCT_IO_MODE_APPEND;
+        default:
+            break;
+        }
+    }
+    else if (len == 2 && str[1] == '+')
+    {
+        switch (str[0])
+        {
+        case 'r':
+            return REDUCT_IO_MODE_READ_UPDATE;
+        case 'w':
+            return REDUCT_IO_MODE_WRITE_UPDATE;
+        case 'a':
+            return REDUCT_IO_MODE_APPEND_UPDATE;
+        default:
+            break;
+        }
+    }
+
+    REDUCT_ERROR_THROW_AT(reduct, handle, "expected one of \"r\", \"w\", \"a\", \"r+\", \"w+\" or \"a+\", got '%.*s'",
+        (int)len, str);
+}
+
+static void reduct_standard_io_print_value(reduct_t* reduct, reduct_handle_t value)
+{
+    if (REDUCT_HANDLE_IS_NUMBER(value))
+    {
+        char text[REDUCT_NUMBER_MAX_LENGTH + 1];
+        reduct_number_format(text, sizeof(text), REDUCT_HANDLE_TO_NUMBER(value));
+        reduct_io_write(reduct, REDUCT_IO_DESCRIPTOR_STDOUT, text, strlen(text));
+    }
+    else if (REDUCT_HANDLE_IS_STRING(value) && (REDUCT_HANDLE_TO_STRING(value)->flags & REDUCT_STRING_FLAG_QUOTED))
+    {
+        const char* str;
+        size_t len;
+        reduct_handle_string_data(reduct, value, &str, &len);
+        reduct_io_write(reduct, REDUCT_IO_DESCRIPTOR_STDOUT, str, len);
+    }
+    else
+    {
+        const size_t len = reduct_stringify(reduct, value, NULL, 0);
+        REDUCT_SCRATCH_GET(reduct, buffer, char, len + 1);
+        reduct_stringify(reduct, value, buffer, len + 1);
+
+        // Writing can fail, and the scratch buffer has to be returned whether or not it does.
+        reduct_error_t error = REDUCT_ERROR();
+        REDUCT_ERROR_TRY(reduct, &error)
+        {
+            reduct_io_write(reduct, REDUCT_IO_DESCRIPTOR_STDOUT, buffer, len);
+        }
+
+        REDUCT_SCRATCH_PUT(reduct, buffer);
+
+        if (!REDUCT_ERROR_SUCCESS(&error))
+        {
+            reduct_error_push(reduct, &error);
+        }
+    }
+}
+
+static void reduct_standard_io_write_path(reduct_t* reduct, const char* path, size_t pathLength, reduct_io_mode_t mode,
+    const char* content, size_t contentLength)
+{
+    const reduct_io_descriptor_t stream = reduct_io_open(reduct, path, pathLength, mode);
+
+    reduct_error_t error = REDUCT_ERROR();
+    REDUCT_ERROR_TRY(reduct, &error)
+    {
+        reduct_io_write(reduct, stream, content, contentLength);
+    }
+
+    if (REDUCT_ERROR_SUCCESS(&error))
+    {
+        reduct_io_close(reduct, stream);
+        return;
+    }
+
+    reduct_error_t closed = REDUCT_ERROR();
+    REDUCT_ERROR_TRY(reduct, &closed)
+    {
+        reduct_io_close(reduct, stream);
+    }
+
+    reduct_error_push(reduct, &error);
+}
+
+REDUCT_API reduct_handle_t reduct_stdin(struct reduct* reduct)
+{
+    (void)reduct;
+
+    return REDUCT_HANDLE_FROM_NUMBER((double)REDUCT_IO_DESCRIPTOR_STDIN);
+}
+
+REDUCT_API reduct_handle_t reduct_stdout(struct reduct* reduct)
+{
+    (void)reduct;
+
+    return REDUCT_HANDLE_FROM_NUMBER((double)REDUCT_IO_DESCRIPTOR_STDOUT);
+}
+
+REDUCT_API reduct_handle_t reduct_stderr(struct reduct* reduct)
+{
+    (void)reduct;
+
+    return REDUCT_HANDLE_FROM_NUMBER((double)REDUCT_IO_DESCRIPTOR_STDERR);
+}
+
+REDUCT_API reduct_handle_t reduct_open(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
+    reduct_handle_t mode)
 {
     assert(reduct != NULL);
-    char pathBuf[REDUCT_PATH_MAX];
+    (void)state;
+
     const char* pathStr;
     size_t pathLen;
-    reduct_handle_string_data(reduct, path, &pathStr, &pathLen);
-    reduct_module_resolve_path(reduct, pathStr, pathLen, pathBuf, REDUCT_PATH_MAX, false);
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
 
-    FILE* file = fopen(pathBuf, "rb");
-    if (file == NULL)
+    const char* modeStr;
+    size_t modeLen;
+    reduct_standard_io_string(reduct, mode, &modeStr, &modeLen);
+
+    const reduct_io_descriptor_t stream =
+        reduct_io_open(reduct, pathStr, pathLen, reduct_standard_io_mode(reduct, mode, modeStr, modeLen));
+
+    return REDUCT_HANDLE_FROM_NUMBER((double)stream);
+}
+
+REDUCT_API reduct_handle_t reduct_close(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+{
+    assert(reduct != NULL);
+
+    reduct_io_close(reduct, reduct_standard_io_descriptor(reduct, stream));
+    return state;
+}
+
+REDUCT_API reduct_handle_t reduct_read(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
+    reduct_handle_t count)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
+    const uint64_t requested = reduct_standard_io_integer(reduct, count, "read");
+
+    if (requested > REDUCT_IO_MAX_SIZE)
     {
-        REDUCT_ERROR_THROW(reduct, "could not open %s", pathBuf);
+        REDUCT_ERROR_THROW_AT(reduct, count, "read: cannot read more than %u bytes at a time",
+            (unsigned int)REDUCT_IO_MAX_SIZE);
     }
 
-    long size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
-    if (size < 0 || fseek(file, 0, SEEK_SET) != 0)
+    if (requested == 0)
     {
-        fclose(file);
-        REDUCT_ERROR_THROW(reduct, "could not determine the size of %s", pathBuf);
+        return REDUCT_HANDLE_FROM_STRING(reduct_string_new_quoted(reduct, 0));
     }
 
-    if ((size_t)size > UINT32_MAX)
+    size_t length = 0;
+    char* buffer = reduct_io_read_all(reduct, descriptor, 0, (size_t)requested, &length);
+
+    if (length == 0)
     {
-        fclose(file);
-        REDUCT_ERROR_THROW(reduct, "%s is too large to read", pathBuf);
+        free(buffer);
+        return REDUCT_HANDLE_NIL(reduct);
     }
 
-    reduct_string_t* string = reduct_string_new_quoted(reduct, (size_t)size);
+    reduct_string_t* string = reduct_string_new_buffer_quoted(reduct, buffer, length);
+    free(buffer);
+    return REDUCT_HANDLE_FROM_STRING(string);
+}
 
-    if (fread(string->chars, 1, (size_t)size, file) != (size_t)size)
+REDUCT_API reduct_handle_t reduct_read_line(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    size_t length = 0;
+    char* line = reduct_io_read_line(reduct, reduct_standard_io_descriptor(reduct, stream), &length);
+
+    if (line == NULL)
     {
-        fclose(file);
-        REDUCT_ERROR_THROW(reduct, "could not read %s", pathBuf);
+        return REDUCT_HANDLE_NIL(reduct);
     }
 
-    fclose(file);
+    reduct_string_t* string = reduct_string_new_buffer_quoted(reduct, line, length);
+    free(line);
+    return REDUCT_HANDLE_FROM_STRING(string);
+}
+
+REDUCT_API reduct_handle_t reduct_read_lines(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
+
+    size_t count = 0;
+    size_t capacity = 8;
+    reduct_handle_t* lines = malloc(capacity * sizeof(*lines));
+    if (lines == NULL)
+    {
+        REDUCT_ERROR_THROW(reduct, "out of memory");
+    }
+
+    while (true)
+    {
+        size_t length = 0;
+        char* line = reduct_io_read_line(reduct, descriptor, &length);
+        if (line == NULL)
+        {
+            break;
+        }
+
+        if (count == capacity)
+        {
+            capacity *= 2;
+            reduct_handle_t* resized = realloc(lines, capacity * sizeof(*resized));
+            if (resized == NULL)
+            {
+                free(line);
+                free(lines);
+                REDUCT_ERROR_THROW(reduct, "out of memory");
+            }
+
+            lines = resized;
+        }
+
+        lines[count++] = REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, line, length));
+        free(line);
+    }
+
+    reduct_list_t* list = reduct_list_new_handles(reduct, count, lines);
+    free(lines);
+    return REDUCT_HANDLE_FROM_LIST(list);
+}
+
+REDUCT_API reduct_handle_t reduct_read_all(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    size_t length = 0;
+    char* buffer =
+        reduct_io_read_all(reduct, reduct_standard_io_descriptor(reduct, stream), 0, REDUCT_IO_MAX_SIZE, &length);
+
+    reduct_string_t* string = reduct_string_new_buffer_quoted(reduct, buffer, length);
+    free(buffer);
+    return REDUCT_HANDLE_FROM_STRING(string);
+}
+
+REDUCT_API reduct_handle_t reduct_write(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
+    reduct_handle_t content)
+{
+    assert(reduct != NULL);
+
+    const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
+
+    const char* str;
+    size_t len;
+    reduct_standard_io_string(reduct, content, &str, &len);
+
+    reduct_io_write(reduct, descriptor, str, len);
+    return state;
+}
+
+REDUCT_API reduct_handle_t reduct_write_line(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
+    reduct_handle_t content)
+{
+    assert(reduct != NULL);
+
+    const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
+
+    const char* str;
+    size_t len;
+    reduct_standard_io_string(reduct, content, &str, &len);
+
+    reduct_io_write(reduct, descriptor, str, len);
+    reduct_io_write(reduct, descriptor, "\n", 1);
+    return state;
+}
+
+REDUCT_API reduct_handle_t reduct_flush(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+{
+    assert(reduct != NULL);
+
+    reduct_io_flush(reduct, reduct_standard_io_descriptor(reduct, stream));
+    return state;
+}
+
+REDUCT_API reduct_handle_t reduct_seek(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream,
+    reduct_handle_t offset)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    const reduct_io_descriptor_t descriptor = reduct_standard_io_descriptor(reduct, stream);
+    const uint64_t position = reduct_standard_io_integer(reduct, offset, "seek");
+
+    return REDUCT_HANDLE_FROM_NUMBER((double)reduct_io_seek(reduct, descriptor, position));
+}
+
+REDUCT_API reduct_handle_t reduct_tell(struct reduct* reduct, reduct_handle_t state, reduct_handle_t stream)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    return REDUCT_HANDLE_FROM_NUMBER((double)reduct_io_tell(reduct, reduct_standard_io_descriptor(reduct, stream)));
+}
+
+REDUCT_API reduct_handle_t reduct_read_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    const char* pathStr;
+    size_t pathLen;
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
+
+    reduct_io_metadata_t metadata;
+    if (!reduct_io_metadata(reduct, pathStr, pathLen, &metadata))
+    {
+        REDUCT_ERROR_THROW_AT(reduct, path, "could not open '%.*s': no such file or directory", (int)pathLen, pathStr);
+    }
+
+    if (metadata.size > REDUCT_IO_MAX_SIZE)
+    {
+        REDUCT_ERROR_THROW_AT(reduct, path, "'%.*s' is too large to read", (int)pathLen, pathStr);
+    }
+
+    const reduct_io_descriptor_t stream = reduct_io_open(reduct, pathStr, pathLen, REDUCT_IO_MODE_READ);
+
+    reduct_string_t* string = NULL;
+    reduct_error_t error = REDUCT_ERROR();
+    REDUCT_ERROR_TRY(reduct, &error)
+    {
+        if (metadata.kind == REDUCT_IO_KIND_FILE && metadata.size > 0)
+        {
+            string = reduct_string_new_quoted(reduct, (size_t)metadata.size);
+            const size_t read = reduct_io_read_exact(reduct, stream, string->chars, (size_t)metadata.size);
+
+            if (read < (size_t)metadata.size)
+            {
+                string = reduct_string_new_buffer_quoted(reduct, string->chars, read);
+            }
+        }
+        else
+        {
+            size_t length = 0;
+            char* buffer = reduct_io_read_all(reduct, stream, (size_t)metadata.size, REDUCT_IO_MAX_SIZE, &length);
+            string = reduct_string_new_buffer_quoted(reduct, buffer, length);
+            free(buffer);
+        }
+    }
+
+    if (!REDUCT_ERROR_SUCCESS(&error))
+    {
+        reduct_error_t closed = REDUCT_ERROR();
+        REDUCT_ERROR_TRY(reduct, &closed)
+        {
+            reduct_io_close(reduct, stream);
+        }
+
+        reduct_error_push(reduct, &error);
+        return REDUCT_HANDLE_NIL(reduct);
+    }
+
+    reduct_io_close(reduct, stream);
     return REDUCT_HANDLE_FROM_STRING(string);
 }
 
@@ -2385,109 +2701,181 @@ REDUCT_API reduct_handle_t reduct_write_file(struct reduct* reduct, reduct_handl
 {
     assert(reduct != NULL);
 
-    char pathBuf[REDUCT_PATH_MAX];
     const char* pathStr;
     size_t pathLen;
-    reduct_handle_string_data(reduct, path, &pathStr, &pathLen);
-    reduct_module_resolve_path(reduct, pathStr, pathLen, pathBuf, REDUCT_PATH_MAX, false);
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
 
     const char* contentStr;
     size_t contentLen;
-    reduct_handle_string_data(reduct, content, &contentStr, &contentLen);
+    reduct_standard_io_string(reduct, content, &contentStr, &contentLen);
 
-    FILE* file = fopen(pathBuf, "wb");
-    REDUCT_ERROR_ASSERT(reduct, file != NULL, "could not open %s for writing", pathBuf);
-
-    if (fwrite(contentStr, 1, contentLen, file) != contentLen)
-    {
-        fclose(file);
-        REDUCT_ERROR_THROW(reduct, "could not write to %s", pathBuf);
-    }
-
-    fclose(file);
+    reduct_standard_io_write_path(reduct, pathStr, pathLen, REDUCT_IO_MODE_WRITE, contentStr, contentLen);
     return state;
 }
 
-REDUCT_API reduct_handle_t reduct_read_char(struct reduct* reduct)
+REDUCT_API reduct_handle_t reduct_append_file(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path,
+    reduct_handle_t content)
 {
     assert(reduct != NULL);
 
-    int c = fgetc(stdin);
-    if (c == EOF)
+    const char* pathStr;
+    size_t pathLen;
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
+
+    const char* contentStr;
+    size_t contentLen;
+    reduct_standard_io_string(reduct, content, &contentStr, &contentLen);
+
+    reduct_standard_io_write_path(reduct, pathStr, pathLen, REDUCT_IO_MODE_APPEND, contentStr, contentLen);
+    return state;
+}
+
+REDUCT_API reduct_handle_t reduct_to_file(struct reduct* reduct, reduct_handle_t content, reduct_handle_t path)
+{
+    assert(reduct != NULL);
+
+    const char* pathStr;
+    size_t pathLen;
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
+
+    const char* contentStr;
+    size_t contentLen;
+    reduct_standard_io_string(reduct, content, &contentStr, &contentLen);
+
+    reduct_standard_io_write_path(reduct, pathStr, pathLen, REDUCT_IO_MODE_WRITE, contentStr, contentLen);
+    return content;
+}
+
+REDUCT_API reduct_handle_t reduct_stat(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    const char* pathStr;
+    size_t pathLen;
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
+
+    reduct_io_metadata_t metadata;
+    if (!reduct_io_metadata(reduct, pathStr, pathLen, &metadata))
     {
         return REDUCT_HANDLE_NIL(reduct);
     }
 
-    char ch = (char)c;
-    return REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, &ch, 1));
+    const char* kind = metadata.kind == REDUCT_IO_KIND_DIRECTORY
+        ? "directory"
+        : (metadata.kind == REDUCT_IO_KIND_FILE ? "file" : "other");
+
+    return REDUCT_HANDLE_FROM_LIST(reduct_list_new_alist(reduct, 3, "type",
+        REDUCT_HANDLE_FROM_STRING(reduct_string_new_cstr(reduct, kind)), "size",
+        REDUCT_HANDLE_FROM_NUMBER((double)metadata.size), "modified", REDUCT_HANDLE_FROM_NUMBER(metadata.modified)));
 }
 
-REDUCT_API reduct_handle_t reduct_read_line(struct reduct* reduct)
+REDUCT_API reduct_handle_t reduct_read_dir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    const char* pathStr;
+    size_t pathLen;
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
+
+    char** names = NULL;
+    size_t count = 0;
+
+    if (!reduct_io_read_directory(reduct, pathStr, pathLen, &names, &count))
+    {
+        return REDUCT_HANDLE_NIL(reduct);
+    }
+
+    reduct_list_t* list = reduct_list_new(reduct, count);
+    for (size_t i = 0; i < count; i++)
+    {
+        list->handles[i] = REDUCT_HANDLE_FROM_STRING(reduct_string_new_cstr(reduct, names[i]));
+    }
+
+    reduct_io_free_directory(names, count);
+    return REDUCT_HANDLE_FROM_LIST(list);
+}
+
+REDUCT_API reduct_handle_t reduct_remove(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
 {
     assert(reduct != NULL);
 
-    REDUCT_SCRATCH_GET(reduct, buffer, char, REDUCT_SCRATCH_INITIAL);
-    size_t length = 0;
+    const char* pathStr;
+    size_t pathLen;
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
 
-    while (true)
-    {
-        int c = fgetc(stdin);
-        if (c == EOF || c == '\n')
-        {
-            if (c == EOF && length == 0)
-            {
-                REDUCT_SCRATCH_PUT(reduct, buffer);
-                return REDUCT_HANDLE_NIL(reduct);
-            }
-            break;
-        }
+    reduct_io_remove(reduct, pathStr, pathLen);
+    return state;
+}
 
-        REDUCT_SCRATCH_GROW(reduct, buffer, char, length + 1);
-        buffer[length++] = (char)c;
-    }
+REDUCT_API reduct_handle_t reduct_rename(struct reduct* reduct, reduct_handle_t state, reduct_handle_t from,
+    reduct_handle_t to)
+{
+    assert(reduct != NULL);
 
-    reduct_handle_t result = REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, buffer, length));
+    const char* fromStr;
+    size_t fromLen;
+    reduct_standard_io_path(reduct, from, &fromStr, &fromLen);
 
-    REDUCT_SCRATCH_PUT(reduct, buffer);
+    const char* toStr;
+    size_t toLen;
+    reduct_standard_io_path(reduct, to, &toStr, &toLen);
 
-    return result;
+    reduct_io_rename(reduct, fromStr, fromLen, toStr, toLen);
+    return state;
+}
+
+REDUCT_API reduct_handle_t reduct_mkdir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+{
+    assert(reduct != NULL);
+
+    const char* pathStr;
+    size_t pathLen;
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
+
+    reduct_io_create_directory(reduct, pathStr, pathLen);
+    return state;
+}
+
+REDUCT_API reduct_handle_t reduct_cwd(struct reduct* reduct, reduct_handle_t state)
+{
+    assert(reduct != NULL);
+    (void)state;
+
+    char* path = reduct_io_get_working_directory(reduct);
+    reduct_string_t* string = reduct_string_new_cstr(reduct, path);
+    free(path);
+    return REDUCT_HANDLE_FROM_STRING(string);
+}
+
+REDUCT_API reduct_handle_t reduct_chdir(struct reduct* reduct, reduct_handle_t state, reduct_handle_t path)
+{
+    assert(reduct != NULL);
+
+    const char* pathStr;
+    size_t pathLen;
+    reduct_standard_io_path(reduct, path, &pathStr, &pathLen);
+
+    reduct_io_set_working_directory(reduct, pathStr, pathLen);
+    return state;
 }
 
 REDUCT_API reduct_handle_t reduct_print(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     assert(reduct != NULL);
-    REDUCT_ERROR_ASSERT(reduct, argc > 0, "print: expected at least one argument");
+    REDUCT_ERROR_ASSERT(reduct, argc > 0, "print: expected at least 1 argument(s), got %zu", (size_t)argc);
 
     for (size_t i = 1; i < argc; i++)
     {
-        if (REDUCT_HANDLE_IS_NUMBER(argv[i]))
+        if (i > 1)
         {
-            char text[REDUCT_NUMBER_MAX_LENGTH + 1];
-            reduct_number_format(text, sizeof(text), REDUCT_HANDLE_TO_NUMBER(argv[i]));
-            fputs(text, stdout);
-        }
-        else if (REDUCT_HANDLE_IS_STRING(argv[i]) &&
-            REDUCT_HANDLE_TO_STRING(argv[i])->flags & REDUCT_STRING_FLAG_QUOTED)
-        {
-            const char* str;
-            size_t len;
-            reduct_handle_string_data(reduct, argv[i], &str, &len);
-            fwrite(str, 1, len, stdout);
-        }
-        else
-        {
-            size_t len = reduct_stringify(reduct, argv[i], NULL, 0);
-            REDUCT_SCRATCH_GET(reduct, buffer, char, len + 1);
-            reduct_stringify(reduct, argv[i], buffer, len + 1);
-            fwrite(buffer, 1, len, stdout);
-            REDUCT_SCRATCH_PUT(reduct, buffer);
+            reduct_io_write(reduct, REDUCT_IO_DESCRIPTOR_STDOUT, " ", 1);
         }
 
-        if (i < argc - 1)
-        {
-            fwrite(" ", 1, 1, stdout);
-        }
+        reduct_standard_io_print_value(reduct, argv[i]);
     }
+
     return argv[0];
 }
 
@@ -2495,9 +2883,28 @@ REDUCT_API reduct_handle_t reduct_println(reduct_t* reduct, size_t argc, reduct_
 {
     assert(reduct != NULL);
 
-    reduct_handle_t handle = reduct_print(reduct, argc, argv);
-    fwrite("\n", 1, 1, stdout);
-    return handle;
+    const reduct_handle_t state = reduct_print(reduct, argc, argv);
+    reduct_io_write(reduct, REDUCT_IO_DESCRIPTOR_STDOUT, "\n", 1);
+    return state;
+}
+
+REDUCT_API reduct_handle_t reduct_echo(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
+{
+    assert(reduct != NULL);
+    REDUCT_ERROR_ASSERT(reduct, argc > 0, "echo: expected at least 1 argument(s), got %zu", (size_t)argc);
+
+    for (size_t i = 0; i < argc; i++)
+    {
+        if (i > 0)
+        {
+            reduct_io_write(reduct, REDUCT_IO_DESCRIPTOR_STDOUT, " ", 1);
+        }
+
+        reduct_standard_io_print_value(reduct, argv[i]);
+    }
+
+    reduct_io_write(reduct, REDUCT_IO_DESCRIPTOR_STDOUT, "\n", 1);
+    return argv[0];
 }
 
 REDUCT_API reduct_handle_t reduct_ord(struct reduct* reduct, reduct_handle_t handle)
@@ -3095,12 +3502,34 @@ reduct_handle_t reduct_stdlib_parse_impl(reduct_t* reduct, reduct_handle_t arg)
 REDUCT_STDLIB_WRAPPER_1(parse, reduct_stdlib_parse_impl)
 
 REDUCT_STDLIB_WRAPPER_1(run, reduct_run)
-REDUCT_STDLIB_WRAPPER_1(read_file, reduct_read_file)
+REDUCT_STDLIB_WRAPPER_0(stdin, reduct_stdin)
+REDUCT_STDLIB_WRAPPER_0(stdout, reduct_stdout)
+REDUCT_STDLIB_WRAPPER_0(stderr, reduct_stderr)
+REDUCT_STDLIB_WRAPPER_3(open, reduct_open)
+REDUCT_STDLIB_WRAPPER_2(close, reduct_close)
+REDUCT_STDLIB_WRAPPER_3(read, reduct_read)
+REDUCT_STDLIB_WRAPPER_2(read_line, reduct_read_line)
+REDUCT_STDLIB_WRAPPER_2(read_lines, reduct_read_lines)
+REDUCT_STDLIB_WRAPPER_2(read_all, reduct_read_all)
+REDUCT_STDLIB_WRAPPER_3(write, reduct_write)
+REDUCT_STDLIB_WRAPPER_3(write_line, reduct_write_line)
+REDUCT_STDLIB_WRAPPER_2(flush, reduct_flush)
+REDUCT_STDLIB_WRAPPER_3(seek, reduct_seek)
+REDUCT_STDLIB_WRAPPER_2(tell, reduct_tell)
+REDUCT_STDLIB_WRAPPER_2(read_file, reduct_read_file)
 REDUCT_STDLIB_WRAPPER_3(write_file, reduct_write_file)
-REDUCT_STDLIB_WRAPPER_0(read_char, reduct_read_char)
-REDUCT_STDLIB_WRAPPER_0(read_line, reduct_read_line)
+REDUCT_STDLIB_WRAPPER_3(append_file, reduct_append_file)
+REDUCT_STDLIB_WRAPPER_2(to_file, reduct_to_file)
+REDUCT_STDLIB_WRAPPER_2(stat, reduct_stat)
+REDUCT_STDLIB_WRAPPER_2(read_dir, reduct_read_dir)
+REDUCT_STDLIB_WRAPPER_2(remove, reduct_remove)
+REDUCT_STDLIB_WRAPPER_3(rename, reduct_rename)
+REDUCT_STDLIB_WRAPPER_2(mkdir, reduct_mkdir)
+REDUCT_STDLIB_WRAPPER_1(cwd, reduct_cwd)
+REDUCT_STDLIB_WRAPPER_2(chdir, reduct_chdir)
 REDUCT_STDLIB_WRAPPER_V1(print, reduct_print)
 REDUCT_STDLIB_WRAPPER_V1(println, reduct_println)
+REDUCT_STDLIB_WRAPPER_V1(echo, reduct_echo)
 REDUCT_STDLIB_WRAPPER_1(ord, reduct_ord)
 REDUCT_STDLIB_WRAPPER_1(chr, reduct_chr)
 REDUCT_STDLIB_WRAPPER_V1(format, reduct_format)
@@ -3251,18 +3680,46 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
+    if (sets & REDUCT_STDLIB_IO)
+    {
+        static reduct_native_def_t natives[] = {
+            {"stdin", reduct_stdlib_stdin, NULL},
+            {"stdout", reduct_stdlib_stdout, NULL},
+            {"stderr", reduct_stdlib_stderr, NULL},
+            {"open!", reduct_stdlib_open, NULL},
+            {"close!", reduct_stdlib_close, NULL},
+            {"read!", reduct_stdlib_read, NULL},
+            {"read-line!", reduct_stdlib_read_line, NULL},
+            {"read-lines!", reduct_stdlib_read_lines, NULL},
+            {"read-all!", reduct_stdlib_read_all, NULL},
+            {"write!", reduct_stdlib_write, NULL},
+            {"write-line!", reduct_stdlib_write_line, NULL},
+            {"flush!", reduct_stdlib_flush, NULL},
+            {"seek!", reduct_stdlib_seek, NULL},
+            {"tell!", reduct_stdlib_tell, NULL},
+            {"read-file!", reduct_stdlib_read_file, NULL},
+            {"write-file!", reduct_stdlib_write_file, NULL},
+            {"append-file!", reduct_stdlib_append_file, NULL},
+            {"to-file!", reduct_stdlib_to_file, NULL},
+            {"stat!", reduct_stdlib_stat, NULL},
+            {"read-dir!", reduct_stdlib_read_dir, NULL},
+            {"remove!", reduct_stdlib_remove, NULL},
+            {"rename!", reduct_stdlib_rename, NULL},
+            {"mkdir!", reduct_stdlib_mkdir, NULL},
+            {"cwd!", reduct_stdlib_cwd, NULL},
+            {"chdir!", reduct_stdlib_chdir, NULL},
+            {"print!", reduct_stdlib_print, NULL},
+            {"println!", reduct_stdlib_println, NULL},
+            {"echo!", reduct_stdlib_echo, NULL},
+        };
+        reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
+    }
     if (sets & REDUCT_STDLIB_SYSTEM)
     {
         static reduct_native_def_t natives[] = {
             {"eval", reduct_stdlib_eval, NULL},
             {"parse", reduct_stdlib_parse, NULL},
             {"run", reduct_stdlib_run, NULL},
-            {"read-file!", reduct_stdlib_read_file, NULL},
-            {"write-file!", reduct_stdlib_write_file, NULL},
-            {"read-char!", reduct_stdlib_read_char, NULL},
-            {"read-line!", reduct_stdlib_read_line, NULL},
-            {"print!", reduct_stdlib_print, NULL},
-            {"println!", reduct_stdlib_println, NULL},
             {"ord", reduct_stdlib_ord, NULL},
             {"chr", reduct_stdlib_chr, NULL},
             {"format", reduct_stdlib_format, NULL},

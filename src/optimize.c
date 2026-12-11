@@ -1385,6 +1385,11 @@ static bool reduct_optimize_is_parallelization_candidate(reduct_t* reduct, reduc
         return false;
     }
 
+    if (!reduct_optimize_node_is_pure(reduct, node))
+    {
+        return false;
+    }
+
     for (reduct_rvsdg_edge_t* edge = node->output->firstEdge; edge != NULL; edge = edge->next)
     {
         reduct_rvsdg_node_t* consumer = reduct_rvsdg_user_node(edge->user);

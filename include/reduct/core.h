@@ -6,6 +6,7 @@
 #include <reduct/error.h>
 #include <reduct/eval.h>
 #include <reduct/gc.h>
+#include <reduct/io.h>
 #include <reduct/item.h>
 #include <reduct/list.h>
 #include <reduct/module.h>
@@ -59,6 +60,7 @@ typedef struct reduct_global
     reduct_schema_global_t schema;
     reduct_optimize_global_t optimize;
     reduct_task_global_t task;
+    reduct_io_global_t io;
 } reduct_global_t;
 
 /**

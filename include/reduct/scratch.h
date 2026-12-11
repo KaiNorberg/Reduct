@@ -39,9 +39,9 @@ typedef struct reduct_scratch
  */
 typedef struct reduct_scratch_state
 {
-    size_t size;                ///< Number of buffers currently allocated.
-    size_t capacity;            ///< Number of buffers reserved.
-    reduct_scratch_t* buffers;  ///< Array of reserved buffers.
+    size_t size;               ///< Number of buffers currently allocated.
+    size_t capacity;           ///< Number of buffers reserved.
+    reduct_scratch_t* buffers; ///< Array of reserved buffers.
 } reduct_scratch_local_t;
 
 /**
@@ -77,7 +77,8 @@ REDUCT_API void reduct_scratch_local_deinit(reduct_scratch_local_t* local);
         } \
         if ((_reduct)->scratch.size == (_reduct)->scratch.capacity) \
         { \
-            size_t _capacity = (_reduct)->scratch.capacity == 0 ? REDUCT_SCRATCH_SLOTS : (_reduct)->scratch.capacity * 2; \
+            size_t _capacity = \
+                (_reduct)->scratch.capacity == 0 ? REDUCT_SCRATCH_SLOTS : (_reduct)->scratch.capacity * 2; \
             reduct_scratch_t* _buffers = realloc((_reduct)->scratch.buffers, _capacity * sizeof(reduct_scratch_t)); \
             if (_buffers == NULL) \
             { \

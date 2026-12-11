@@ -445,7 +445,9 @@ For example, to print a set of messages, we could write:
 
 The `world!` function just returns a dummy value, but since we "thread" it through the `print!` calls, we can be sure that they will be executed in the correct order.
 
-> Note that any function ending in "!" will never be folded by the optimizer, since it is assumed to have some form of side effect.
+A function that reads is written the same way, except that it returns what it read, and that value is what the next step is given. A call that is handed the same value as another call is the same call, so a value that is not threaded forward is not ordered against anything else and may be evaluated once.
+
+> Note that any function ending in "!" will never be folded by the optimizer, nor moved to another thread, since it is assumed to have some form of side effect.
 
 ## Performance Considerations
 
@@ -1539,29 +1541,133 @@ Parses the provided string into a Reduct expression without evaluating it.
 
 Parses and evaluates the provided string.
 
-**`(read-file! <path: string>) -> <string>`**
+#### IO
 
-Reads the file at the given path and returns its contents as a string.
+An IO descriptor is an opaque number that names an open stream. The three standard streams are always open, and every
+other descriptor is created by `open!` and released by `close!`.
 
-**`(write-file! <state: item> <path: string> <content: item>) -> <state: item>`**
+Like every other effect, each function here takes the world value as its first argument and returns the next one, so the
+order the effects happen in is the order the state is threaded in. A function that reads returns what it read, and that
+is what the next step is given, which makes a chain read like a pipeline:
 
-Writes the string representation of `<content>` to the file at the given path and returns the provided state.
+```lisp
+(-> (world!)
+    (read-file! "input.txt")
+    (upper)
+    (to-file! "output.txt"))
+```
 
-**`(read-line!) -> <string>`**
+**`(stdin) -> <descriptor>`**, **`(stdout) -> <descriptor>`**, **`(stderr) -> <descriptor>`**
 
-Reads a single line of input from the standard input and returns it as a string.
+Returns the descriptor of a standard stream.
 
-**`(read-char!) -> <string>`**
+**`(open! <world: item> <path: string> <mode: string>) -> <descriptor>`**
 
-Reads a single character from the standard input and returns it as a string.
+Opens the file at the given path and returns a descriptor for it. The mode is one of `"r"`, `"w"`, `"a"`, `"r+"`, `"w+"` or
+`"a+"`, with the meaning it has in C.
+
+**`(close! <world: item> <descriptor>) -> <item>`**
+
+Closes a stream and releases its descriptor. The standard streams cannot be closed, and a failure to close, which can happen
+when buffered writes cannot be flushed to the file, is reported rather than ignored.
+
+**`(read! <world: item> <descriptor> <count: number>) -> <string> | ()`**
+
+Reads at most `<count>` bytes from a stream, returning `()` at the end of it.
+
+**`(read-line! <world: item> <descriptor>) -> <string> | ()`**
+
+Reads one line from a stream without its line ending, returning `()` at the end of it.
+
+**`(read-lines! <world: item> <descriptor>) -> <list>`**
+
+Reads every line left in a stream.
+
+**`(read-all! <world: item> <descriptor>) -> <string>`**
+
+Reads a stream to its end.
+
+**`(write! <world: item> <descriptor> <content: string>) -> <item>`**
+
+Writes the string to a stream and returns the provided state.
+
+**`(write-line! <world: item> <descriptor> <content: string>) -> <item>`**
+
+Writes the string and a newline to a stream and returns the provided state.
+
+**`(flush! <world: item> <descriptor>) -> <item>`**
+
+Flushes the buffered output of a stream, which is what makes a prompt appear before the read that follows it when the
+output is a pipe.
+
+**`(seek! <world: item> <descriptor> <offset: number>) -> <number>`**
+
+Moves a stream to an absolute offset and returns the new position.
+
+**`(tell! <world: item> <descriptor>) -> <number>`**
+
+Returns the offset of the next byte to read or write from a stream.
+
+**`(read-file! <world: item> <path: string>) -> <string>`**
+
+Reads the file at the given path and returns its contents.
+
+**`(write-file! <world: item> <path: string> <content: string>) -> <item>`**
+
+Writes the string to the file at the given path, creating or truncating it, and returns the provided state.
+
+**`(append-file! <world: item> <path: string> <content: string>) -> <item>`**
+
+Appends the string to the file at the given path, creating it if it is missing, and returns the provided state.
+
+**`(to-file! <content: string> <path: string>) -> <string>`**
+
+Writes the string to the file at the given path and returns it unchanged, so that a chain can write what it has just
+produced.
+
+**`(stat! <world: item> <path: string>) -> <list> | ()`**
+
+Returns an association list describing the path, with the keys `"type"`, one of `"file"`, `"directory"` or `"other"`,
+`"size"` and `"modified"`, or `()` if the path does not exist.
+
+**`(read-dir! <world: item> <path: string>) -> <list> | ()`**
+
+Returns the names of the entries of a directory, sorted and without the current and parent directories, or `()` if the
+directory does not exist.
+
+**`(remove! <world: item> <path: string>) -> <item>`**
+
+Removes a file or an empty directory.
+
+**`(rename! <world: item> <from: string> <to: string>) -> <item>`**
+
+Moves or renames a file or a directory.
+
+**`(mkdir! <world: item> <path: string>) -> <item>`**
+
+Creates a directory, whose parent must exist.
+
+**`(cwd! <world: item>) -> <string>`**
+
+Returns the working directory of the process, which is what relative paths are resolved against.
+
+**`(chdir! <world: item> <path: string>) -> <item>`**
+
+Changes the working directory of the process.
 
 **`(print! <state: item> {item}) -> <state: item>`**
 
-Prints the string representation of all arguments to the standard output. Returns the provided state.
+Prints the string representation of the arguments to the standard output. Returns the provided state.
 
 **`(println! <state: item> {item}) -> <state: item>`**
 
-Prints the string representation of all arguments to the standard output, followed by a newline. Returns the provided state.
+Prints the string representation of the arguments to the standard output, followed by a newline. Returns the provided
+state.
+
+**`(echo! <state: item> {item}) -> <state: item>`**
+
+Prints the string representation of every argument, the provided state included, followed by a newline, and returns the
+state, which makes it the step that prints what a chain has produced.
 
 **`(ord <string: string>) -> <number>`**
 

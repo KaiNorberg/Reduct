@@ -240,7 +240,7 @@ REDUCT_API reduct_string_lookup_flags_t reduct_string_get_lookup_flags(reduct_st
  * If the string is already interned, it returns the existing string.
  * If an identical string is already interned, the already interned string is returned.
  * Otherwise, it interns the string and returns it.
- * 
+ *
  *
  * @param reduct Pointer to the Reduct structure.
  * @param string Pointer to the string to ensure is interned.
@@ -297,7 +297,7 @@ REDUCT_API reduct_string_t* reduct_string_superstr(struct reduct* reduct, reduct
 
 /**
  * @brief Ensure a string has a valid hash and retrieve it.
- * 
+ *
  * @param string The string whose hash to retrieve.
  * @return The strings hash.
  */

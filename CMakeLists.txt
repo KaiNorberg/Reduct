@@ -55,6 +55,7 @@ set(REDUCT_SOURCES
     src/future.c
     src/gc.c
     src/handle.c
+    src/io.c
     src/module.c
     src/opcode.c
     src/item.c

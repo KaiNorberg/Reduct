@@ -2,6 +2,7 @@
 #include <reduct/core.h>
 #include <reduct/error.h>
 #include <reduct/gc.h>
+#include <reduct/io.h>
 #include <reduct/item.h>
 #include <reduct/list.h>
 #include <reduct/number.h>
@@ -645,39 +646,38 @@ REDUCT_API reduct_handle_t reduct_parse_file(reduct_t* reduct, const char* path)
     assert(reduct != NULL);
     assert(path != NULL);
 
-    FILE* file = fopen(path, "rb");
-    if (file == NULL)
+    const size_t pathLength = strlen(path);
+
+    reduct_io_metadata_t metadata;
+    if (!reduct_io_metadata(reduct, path, pathLength, &metadata))
     {
         REDUCT_ERROR_INTERNAL(reduct, "could not open file '%s'", path);
     }
 
-    fseek(file, 0, SEEK_END);
-    size_t len = (size_t)ftell(file);
-    fseek(file, 0, SEEK_SET);
-
-    if (len == (size_t)-1)
+    if (metadata.size > REDUCT_IO_MAX_SIZE)
     {
-        fclose(file);
-        REDUCT_ERROR_INTERNAL(reduct, "could not read file '%s'", path);
+        REDUCT_ERROR_INTERNAL(reduct, "the file '%s' is too large to parse", path);
     }
 
-    size_t allocLen = len == 0 ? 1 : len;
-    char* buffer = malloc(allocLen);
-    if (buffer == NULL)
+    const reduct_io_descriptor_t stream = reduct_io_open(reduct, path, pathLength, REDUCT_IO_MODE_READ);
+
+    size_t length = 0;
+    char* buffer = NULL;
+
+    reduct_error_t error = REDUCT_ERROR();
+    REDUCT_ERROR_TRY(reduct, &error)
     {
-        fclose(file);
-        REDUCT_ERROR_INTERNAL(reduct, "out of memory");
+        buffer = reduct_io_read_all(reduct, stream, (size_t)metadata.size, REDUCT_IO_MAX_SIZE, &length);
+        reduct_io_close(reduct, stream);
     }
 
-    if (len > 0 && fread(buffer, 1, len, file) != len)
+    if (!REDUCT_ERROR_SUCCESS(&error))
     {
         free(buffer);
-        fclose(file);
-        REDUCT_ERROR_INTERNAL(reduct, "could not read file '%s'", path);
+        reduct_error_push(reduct, &error);
     }
-    fclose(file);
 
-    reduct_module_t* module = reduct_module_new(reduct, buffer, len, path, REDUCT_MODULE_FLAG_BUFFER_OWNED);
+    reduct_module_t* module = reduct_module_new(reduct, buffer, length, path, REDUCT_MODULE_FLAG_BUFFER_OWNED);
     if (module == NULL)
     {
         free(buffer);

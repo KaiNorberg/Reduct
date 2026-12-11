@@ -10,6 +10,7 @@
 #include <reduct/eval.h>
 #include <reduct/gc.h>
 #include <reduct/handle.h>
+#include <reduct/io.h>
 #include <reduct/item.h>
 #include <reduct/list.h>
 #include <reduct/native.h>

@@ -6,12 +6,12 @@
 
 typedef struct reduct_native_entry
 {
-    uint32_t hash;             
-    uint32_t length;      
-    reduct_native_fn nativeFn;            
+    uint32_t hash;
+    uint32_t length;
+    reduct_native_fn nativeFn;
     reduct_native_intrinsic_fn intrinsicFn;
-    char* name;                            
-    struct reduct_item* value;              
+    char* name;
+    struct reduct_item* value;
 } reduct_native_entry_t;
 
 REDUCT_API void reduct_native_global_init(reduct_native_global_t* global)
@@ -239,7 +239,8 @@ static inline reduct_item_t* reduct_native_entry_value(reduct_t* reduct, reduct_
         return entry->value;
     }
 
-    reduct_item_t* value = REDUCT_NATIVE_TO_ITEM(reduct_native_new(reduct, entry->nativeFn, entry->name, entry->length));
+    reduct_item_t* value =
+        REDUCT_NATIVE_TO_ITEM(reduct_native_new(reduct, entry->nativeFn, entry->name, entry->length));
     reduct_item_retain(value);
     entry->value = value;
 
