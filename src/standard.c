@@ -2714,16 +2714,18 @@ REDUCT_API reduct_handle_t reduct_args(struct reduct* reduct)
 {
     assert(reduct != NULL);
 
-    if (reduct->global->argc == 0)
+    const size_t count = reduct->global->argumentCount;
+    if (count == 0)
     {
         return REDUCT_HANDLE_NIL(reduct);
     }
 
-    reduct_list_t* list = reduct_list_new(reduct, reduct->global->argc);
-    for (int i = 0; i < reduct->global->argc; i++)
+    reduct_list_t* list = reduct_list_new(reduct, count);
+    for (size_t index = 0; index < count; ++index)
     {
-        list->handles[i] = REDUCT_HANDLE_FROM_STRING(
-            reduct_string_new_buffer_quoted(reduct, reduct->global->argv[i], strlen(reduct->global->argv[i])));
+        const char* argument = reduct->global->arguments[index];
+        list->handles[index] =
+            REDUCT_HANDLE_FROM_STRING(reduct_string_new_buffer_quoted(reduct, argument, strlen(argument)));
     }
 
     return REDUCT_HANDLE_FROM_LIST(list);

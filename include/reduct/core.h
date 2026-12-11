@@ -45,8 +45,8 @@ struct reduct_eval_frame;
  */
 typedef struct reduct_global
 {
-    int argc;
-    char** argv;
+    size_t argumentCount;
+    char* const* arguments;
     reduct_handle_t nil;
     struct timespec startTime; ///< The time the process started, used to report the uptime.
     reduct_module_global_t module;
@@ -108,15 +108,13 @@ REDUCT_API void reduct_userdata_set(reduct_t* reduct, void* userdata);
 REDUCT_API void* reduct_userdata_get(reduct_t* reduct);
 
 /**
- * @brief Set the command line arguments for the Reduct structure.
- *
- * Will be utilized by the `(args!)` native.
+ * @brief Set the arguments that the program sees, used by `(args!)`.
  *
  * @param reduct Pointer to the Reduct structure.
- * @param argc The number of arguments.
- * @param argv The argument strings.
+ * @param count The number of arguments.
+ * @param arguments The argument strings.
  */
-REDUCT_API void reduct_args_set(reduct_t* reduct, int argc, char** argv);
+REDUCT_API void reduct_args_set(reduct_t* reduct, size_t count, char* const* arguments);
 
 /**
  * @brief Hash a string.

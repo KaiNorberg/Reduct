@@ -52,11 +52,20 @@ cmake --install build # if that fails: sudo cmake --install build
 A simple CLI tool is provided to evaluate Reduct files or expressions directly from the terminal.
 
 ```bash
-reduct my_file.rdt
-reduct -e "(+ 1 2 3)"
-reduct -d my_file.rdt # output the compiled bytecode
-reduct -s my_file.rdt # silent mode, wont output the result of the evaluation
+reduct my_file.rdt                 # evaluate a file and print the result
+reduct -e "(+ 1 2 3)"              # evaluate an expression
+echo "(+ 1 2)" | reduct -          # evaluate standard input
+reduct -d my_file.rdt              # output the compiled bytecode
+reduct -p my_file.rdt              # output the parsed program
+reduct --ir graph.dot my_file.rdt  # output the optimized IR graph
+reduct -s my_file.rdt              # silent mode, wont output the result of the evaluation
+reduct -t my_file.rdt              # report how long parsing, compiling and evaluation took
+reduct -O0 -e "(+ 1 2)"            # evaluate without optimizing
+reduct -I lib my_file.rdt          # add a directory to the module search path
+reduct my_file.rdt one two         # the program sees {(args!) == ("one" "two")}
 ```
+
+Run `reduct -h` for the full list of options.
 
 ### Visual Studio Code
 
@@ -1283,7 +1292,7 @@ Returns the total number of items in the list and the number of characters in th
 
 Returns the n-th item of a list or the n-th character of a string as a new string. A negative index counts from the end of the sequence, so `-1` is the final item and `-2` the one before it.
 
-If the index is out of bounds, returns `[default]` or `nil`. An index that is still negative after counting from the end is out of bounds, so `(nth '(1 2 3) -5)` returns `nil` rather than an error.
+If the index is out of bounds, returns `[default]` or `nil`. An index that is still negative after counting from the end is out of bounds, so `(nth (list 1 2 3) -5)` returns `nil` rather than an error.
 
 **`(range [start: number] <end: number> [step: number]) -> <list>`**
 
@@ -1297,7 +1306,7 @@ Returns a new list containing the original item repeated `<n>` times.
 
 Returns a new string or list by concatenating all items. If any of the items is a list, the result will be a list, otherwise it will be a string.
 
-When the result is a list, each list argument contributes all of its items and any other argument contributes a single item, so `(concat '(1 2) "x")` returns `(1 2 "x")`.
+When the result is a list, each list argument contributes all of its items and any other argument contributes a single item, so `(concat (list 1 2) "x")` returns `(1 2 "x")`.
 
 **`(append <list> {item}) -> <item>`**
 
@@ -1586,7 +1595,8 @@ Returns all environment variables as association sub-lists.
 
 **`(args!) -> <list>`**
 
-Returns a list of all command line arguments.
+Returns the arguments that the program was given, as a list of strings, which is everything after the input or `()` if
+there was nothing.
 
 ---
 

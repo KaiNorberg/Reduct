@@ -27,8 +27,8 @@ REDUCT_API reduct_t* reduct_new(void)
         return NULL;
     }
 
-    global->argc = 0;
-    global->argv = NULL;
+    global->argumentCount = 0;
+    global->arguments = NULL;
 
     timespec_get(&global->startTime, TIME_UTC);
 
@@ -133,8 +133,11 @@ REDUCT_API void reduct_free(reduct_t* reduct)
     free(global);
 }
 
-REDUCT_API void reduct_args_set(reduct_t* reduct, int argc, char** argv)
+REDUCT_API void reduct_args_set(reduct_t* reduct, size_t count, char* const* arguments)
 {
-    reduct->global->argc = argc;
-    reduct->global->argv = argv;
+    assert(reduct != NULL);
+    assert(count == 0 || arguments != NULL);
+
+    reduct->global->argumentCount = count;
+    reduct->global->arguments = arguments;
 }
