@@ -3,7 +3,6 @@
 
 #include <reduct/arena.h>
 #include <reduct/defs.h>
-#include <reduct/native.h>
 #include <reduct/schema.h>
 #include <reduct/sync.h>
 
@@ -25,8 +24,8 @@ struct reduct;
  * ## Interning
  *
  * Some strings, primarily strings loaded during initial parsing, are "interned", meaning they are stored in a global
- * map to ensure that only one instance of a given string exists at any time. This improves memory usage but primarily
- * it allows us to cache if a string represents a native function, avoiding repeated lookups during execution.
+ * map to ensure that only one instance of a given string exists at any time. This improves memory usage, and it lets
+ * two equal strings be compared by identity.
  *
  * @see [Wikipedia String interning](https://en.wikipedia.org/wiki/String_interning)
  *
@@ -53,7 +52,7 @@ struct reduct;
 
 #define REDUCT_STRING_MAP_INITIAL 64 ///< The initial size of the string map.
 #define REDUCT_STRING_MAP_GROWTH 2   ///< The growth factor of the string map.
-#define REDUCT_STRING_SMALL_MAX 16   ///< The maximum length of a small string.
+#define REDUCT_STRING_SMALL_MAX 32   ///< The maximum length of a small string.
 
 #define REDUCT_STRING_TOMBSTONE ((reduct_string_t*)(uintptr_t)1) ///< Tombstone value for the string map.
 
@@ -70,14 +69,11 @@ typedef enum
 } reduct_string_lookup_flags_t;
 
 typedef uint8_t reduct_string_flags_t;
-#define REDUCT_STRING_FLAG_NONE 0                  ///< No flags.
-#define REDUCT_STRING_FLAG_INTRINSIC (1 << 0)      ///< String is known to represent an intrinsic.
-#define REDUCT_STRING_FLAG_NATIVE (1 << 1)         ///< String is known to represent a native function.
-#define REDUCT_STRING_FLAG_NATIVE_CHECKED (1 << 2) ///< String has been checked for a native function.
-#define REDUCT_STRING_FLAG_LARGE (1 << 3)          ///< String has an allocated buffer within a stack.
-#define REDUCT_STRING_FLAG_QUOTED (1 << 4)         ///< String is quoted.
+#define REDUCT_STRING_FLAG_NONE 0          ///< No flags.
+#define REDUCT_STRING_FLAG_LARGE (1 << 0)  ///< String has an allocated buffer within a stack.
+#define REDUCT_STRING_FLAG_QUOTED (1 << 1) ///< String is quoted.
 #define REDUCT_STRING_FLAG_DECODED \
-    (1 << 5) ///< String text is already decoded, it holds characters rather than escape sequences.
+    (1 << 2) ///< String text is already decoded, it holds characters rather than escape sequences.
 
 /**
  * @brief String structure.
@@ -97,8 +93,6 @@ typedef struct reduct_string
         reduct_arena_t*
             arena; ///< The arena that this string was allocated from, string must have `REDUCT_STRING_FLAG_LARGE`.
     };
-    reduct_native_fn native;              ///< Cached native function, string must have `REDUCT_STRING_FLAG_NATIVE`.
-    reduct_native_intrinsic_fn intrinsic; ///< Cached intrinsic function, string must have `REDUCT_STRING_FLAG_NATIVE`.
 } reduct_string_t;
 
 /**
@@ -217,15 +211,6 @@ static inline REDUCT_ALWAYS_INLINE reduct_string_t* reduct_string_new_buffer_quo
 REDUCT_API reduct_string_t* reduct_string_new_cstr(struct reduct* reduct, const char* str);
 
 /**
- * @brief Create a string for an anonymous native function.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param native The native function pointer.
- * @return A pointer to the string.
- */
-REDUCT_API reduct_string_t* reduct_string_new_native(struct reduct* reduct, reduct_native_fn native);
-
-/**
  * @brief Lookup an interned string in the Reduct structure.
  *
  * Will create and intern a new string if it does not exist.
@@ -255,6 +240,7 @@ REDUCT_API reduct_string_lookup_flags_t reduct_string_get_lookup_flags(reduct_st
  * If the string is already interned, it returns the existing string.
  * If an identical string is already interned, the already interned string is returned.
  * Otherwise, it interns the string and returns it.
+ * 
  *
  * @param reduct Pointer to the Reduct structure.
  * @param string Pointer to the string to ensure is interned.
@@ -272,14 +258,6 @@ static inline REDUCT_ALWAYS_INLINE reduct_string_t* reduct_string_ensure_interne
 }
 
 /**
- * @brief Cache whether a string is a native function.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param string Pointer to the string.
- */
-REDUCT_API void reduct_string_check_native(struct reduct* reduct, reduct_string_t* string);
-
-/**
  * @brief Retain a string, preventing it from being collected by the garbage collector.
  *
  * @param reduct Pointer to the Reduct structure.
@@ -294,38 +272,6 @@ REDUCT_API void reduct_string_retain(struct reduct* reduct, reduct_string_t* str
  * @param string Pointer to the string, can be `NULL`.
  */
 REDUCT_API void reduct_string_release(struct reduct* reduct, reduct_string_t* string);
-
-/**
- * @brief Check if a string is an intrinsic.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param string Pointer to the string.
- * @return `true` if the string is an intrinsic, `false` otherwise.
- */
-static inline REDUCT_ALWAYS_INLINE bool reduct_string_is_intrinsic(struct reduct* reduct, reduct_string_t* string)
-{
-    if (REDUCT_UNLIKELY(!(string->flags & REDUCT_STRING_FLAG_NATIVE_CHECKED)))
-    {
-        reduct_string_check_native(reduct, string);
-    }
-    return (string->flags & REDUCT_STRING_FLAG_INTRINSIC) != 0;
-}
-
-/**
- * @brief Check if a string is a native function.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param string Pointer to the string.
- * @return `true` if the string is a native function, `false` otherwise.
- */
-static inline bool reduct_string_is_native(struct reduct* reduct, reduct_string_t* string)
-{
-    if (REDUCT_UNLIKELY(!(string->flags & REDUCT_STRING_FLAG_NATIVE_CHECKED)))
-    {
-        reduct_string_check_native(reduct, string);
-    }
-    return (string->flags & REDUCT_STRING_FLAG_NATIVE) != 0;
-}
 
 /**
  * @brief Create a substring of an existing string.
@@ -348,6 +294,14 @@ REDUCT_API reduct_string_t* reduct_string_substr(struct reduct* reduct, reduct_s
  * @return A pointer to the new string.
  */
 REDUCT_API reduct_string_t* reduct_string_superstr(struct reduct* reduct, reduct_string_t* string, size_t len);
+
+/**
+ * @brief Ensure a string has a valid hash and retrieve it.
+ * 
+ * @param string The string whose hash to retrieve.
+ * @return The strings hash.
+ */
+uint32_t reduct_string_hash(reduct_string_t* string);
 
 /** @} */
 

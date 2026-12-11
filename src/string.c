@@ -245,16 +245,6 @@ REDUCT_API reduct_string_t* reduct_string_new_cstr(struct reduct* reduct, const 
     return reduct_string_new_buffer(reduct, str, strlen(str));
 }
 
-REDUCT_API reduct_string_t* reduct_string_new_native(struct reduct* reduct, reduct_native_fn native)
-{
-    assert(reduct != NULL);
-
-    reduct_string_t* string = reduct_string_new(reduct, 0);
-    string->native = native;
-    string->flags |= REDUCT_STRING_FLAG_NATIVE | REDUCT_STRING_FLAG_NATIVE_CHECKED;
-    return string;
-}
-
 static inline void reduct_string_normalize_escape(reduct_string_t* string)
 {
     assert(string != NULL);
@@ -391,42 +381,6 @@ REDUCT_API void reduct_string_release(reduct_t* reduct, reduct_string_t* string)
     reduct_item_release(REDUCT_STRING_TO_ITEM(string));
 }
 
-REDUCT_API void reduct_string_check_native(reduct_t* reduct, reduct_string_t* string)
-{
-    assert(reduct != NULL);
-    assert(string != NULL);
-
-    if (string->flags & REDUCT_STRING_FLAG_NATIVE_CHECKED)
-    {
-        return;
-    }
-    string->flags |= REDUCT_STRING_FLAG_NATIVE_CHECKED;
-
-    uint32_t hash = string->hash;
-    if (hash == 0)
-    {
-        hash = reduct_hash(string->chars, string->length);
-    }
-
-    reduct_native_entry_t* entry = reduct_native_map_find(reduct, hash, string->chars, string->length);
-    if (entry == NULL)
-    {
-        return;
-    }
-
-    if (entry->nativeFn != NULL)
-    {
-        string->native = entry->nativeFn;
-        string->flags |= REDUCT_STRING_FLAG_NATIVE;
-    }
-
-    if (entry->intrinsicFn != NULL)
-    {
-        string->intrinsic = entry->intrinsicFn;
-        string->flags |= REDUCT_STRING_FLAG_INTRINSIC;
-    }
-}
-
 static inline reduct_string_flags_t reduct_string_text_flags(reduct_string_t* string)
 {
     assert(string != NULL);
@@ -506,4 +460,16 @@ REDUCT_API reduct_string_t* reduct_string_superstr(struct reduct* reduct, reduct
     superString->chars = (char*)chunk.data;
     superString->arena = chunk.arena;
     return superString;
+}
+
+uint32_t reduct_string_hash(reduct_string_t* string)
+{
+    assert(string != NULL);
+
+    if (string->hash == 0)
+    {
+        string->hash = reduct_hash(string->chars, string->length);
+    }
+
+    return string->hash;
 }

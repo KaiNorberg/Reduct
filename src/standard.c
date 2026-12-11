@@ -59,9 +59,9 @@ REDUCT_API reduct_handle_t reduct_try(reduct_t* reduct, reduct_handle_t callable
 {
     assert(reduct != NULL);
 
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(reduct, callable), "try: expected callable, got %s",
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "try: expected callable, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(callable));
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(reduct, catchFn), "try: expected callable, got %s",
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(catchFn), "try: expected callable, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(catchFn));
 
     reduct_error_t error = REDUCT_ERROR();
@@ -281,7 +281,7 @@ REDUCT_API reduct_handle_t reduct_map(reduct_t* reduct, reduct_handle_t list, re
     assert(reduct != NULL);
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "map: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(reduct, callable), "map: expected callable, got %s",
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "map: expected callable, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(callable));
 
     reduct_list_t* sourceList = REDUCT_HANDLE_TO_LIST(list);
@@ -363,7 +363,7 @@ REDUCT_API reduct_handle_t reduct_filter(reduct_t* reduct, reduct_handle_t list,
     assert(reduct != NULL);
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "filter: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(reduct, callable), "filter: expected callable, got %s",
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "filter: expected callable, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(callable));
 
     reduct_list_t* sourceList = REDUCT_HANDLE_TO_LIST(list);
@@ -449,7 +449,7 @@ REDUCT_API reduct_handle_t reduct_reduce(reduct_t* reduct, reduct_handle_t list,
     assert(reduct != NULL);
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "reduce: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(reduct, callable), "reduce: expected callable, got %s",
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "reduce: expected callable, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(callable));
 
     reduct_list_t* sourceList = REDUCT_HANDLE_TO_LIST(list);
@@ -491,7 +491,7 @@ REDUCT_API reduct_handle_t reduct_apply(reduct_t* reduct, reduct_handle_t list, 
     assert(reduct != NULL);
     REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_LIST(list), "apply: expected list, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(list));
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(reduct, callable), "apply: expected callable, got %s",
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_CALLABLE(callable), "apply: expected callable, got %s",
         REDUCT_HANDLE_GET_TYPE_STRING(callable));
 
     reduct_list_t* sourceList = REDUCT_HANDLE_TO_LIST(list);
@@ -594,7 +594,7 @@ REDUCT_API reduct_handle_t reduct_sort(reduct_t* reduct, reduct_handle_t list, r
         REDUCT_HANDLE_GET_TYPE_STRING(list));
     reduct_list_t* listVal = REDUCT_HANDLE_TO_LIST(list);
 
-    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_NIL(callable) || REDUCT_HANDLE_IS_CALLABLE(reduct, callable),
+    REDUCT_ERROR_ASSERT(reduct, REDUCT_HANDLE_IS_NIL(callable) || REDUCT_HANDLE_IS_CALLABLE(callable),
         "sort: expected callable, got %s", REDUCT_HANDLE_GET_TYPE_STRING(callable));
 
     size_t len = listVal->length;
@@ -2305,12 +2305,12 @@ REDUCT_INTROSPECTION_IMPL(reduct_is_list, REDUCT_HANDLE_IS_LIST)
 
 REDUCT_API reduct_handle_t reduct_is_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    REDUCT_INTROSPECTION_LOOP(REDUCT_HANDLE_IS_NATIVE(reduct, argv[i]));
+    REDUCT_INTROSPECTION_LOOP(REDUCT_HANDLE_IS_NATIVE(argv[i]));
 }
 
 REDUCT_API reduct_handle_t reduct_is_callable(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
-    REDUCT_INTROSPECTION_LOOP(REDUCT_HANDLE_IS_CALLABLE(reduct, argv[i]));
+    REDUCT_INTROSPECTION_LOOP(REDUCT_HANDLE_IS_CALLABLE(argv[i]));
 }
 
 static inline bool reduct_sequence_is_empty(reduct_t* reduct, reduct_handle_t handle)
@@ -3147,14 +3147,14 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
 
     if (sets & REDUCT_STDLIB_STATE)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"world!", reduct_stdlib_world, NULL},
         };
         reduct_native_register(reduct, natives, REDUCT_ARRAY_SIZE(natives));
     }
     if (sets & REDUCT_STDLIB_ERROR)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"assert!", reduct_stdlib_assert, NULL},
             {"throw!", reduct_stdlib_throw, NULL},
             {"try", reduct_stdlib_try, NULL},
@@ -3163,7 +3163,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     }
     if (sets & REDUCT_STDLIB_HIGHER_ORDER)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"map", reduct_stdlib_map, NULL},
             {"filter", reduct_stdlib_filter, NULL},
             {"reduce", reduct_stdlib_reduce, NULL},
@@ -3177,7 +3177,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     }
     if (sets & REDUCT_STDLIB_SEQUENCES)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"len", reduct_stdlib_len, NULL},
             {"nth", reduct_stdlib_nth, NULL},
             {"range", reduct_stdlib_range, NULL},
@@ -3214,7 +3214,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     }
     if (sets & REDUCT_STDLIB_STRING)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"starts-with?", reduct_stdlib_starts_with, NULL},
             {"ends-with?", reduct_stdlib_ends_with, NULL},
             {"join", reduct_stdlib_join, NULL},
@@ -3227,7 +3227,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     }
     if (sets & REDUCT_STDLIB_INTROSPECTION)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"string?", reduct_stdlib_is_string, NULL},
             {"number?", reduct_stdlib_is_number, NULL},
             {"lambda?", reduct_stdlib_is_lambda, NULL},
@@ -3243,7 +3243,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     }
     if (sets & REDUCT_STDLIB_TYPE_CASTING)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"number", reduct_stdlib_number, NULL},
             {"string", reduct_stdlib_string, NULL},
         };
@@ -3251,7 +3251,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     }
     if (sets & REDUCT_STDLIB_SYSTEM)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"eval", reduct_stdlib_eval, NULL},
             {"parse", reduct_stdlib_parse, NULL},
             {"run", reduct_stdlib_run, NULL},
@@ -3273,7 +3273,7 @@ REDUCT_API void reduct_stdlib_register(reduct_t* reduct, reduct_stdlib_sets_t se
     }
     if (sets & REDUCT_STDLIB_MATH)
     {
-        static reduct_native_t natives[] = {
+        static reduct_native_def_t natives[] = {
             {"min", reduct_stdlib_min, NULL},
             {"max", reduct_stdlib_max, NULL},
             {"clamp", reduct_stdlib_clamp, NULL},

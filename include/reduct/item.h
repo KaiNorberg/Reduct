@@ -7,6 +7,7 @@
 #include <reduct/function.h>
 #include <reduct/future.h>
 #include <reduct/list.h>
+#include <reduct/native.h>
 #include <reduct/rvsdg.h>
 #include <reduct/site.h>
 #include <reduct/string.h>
@@ -40,6 +41,7 @@ typedef uint8_t reduct_item_type_t;
 #define REDUCT_ITEM_TYPE_RVSDG_USER 9    ///< An IR user (input/result).
 #define REDUCT_ITEM_TYPE_RVSDG_ORIGIN 10 ///< An IR origin (output/argument).
 #define REDUCT_ITEM_TYPE_FUTURE 11       ///< A future.
+#define REDUCT_ITEM_TYPE_NATIVE 12       ///< A native function.
 
 typedef uint8_t reduct_item_flags_t;       ///< Item flags enumeration.
 #define REDUCT_ITEM_FLAG_NONE 0            ///< No flags.
@@ -74,6 +76,7 @@ typedef struct reduct_item
         reduct_rvsdg_user_t rvsdgUser;     ///< An ir user.
         reduct_rvsdg_origin_t rvsdgOrigin; ///< An ir origin.
         reduct_future_t future;            ///< A future.
+        reduct_native_t native;            ///< A native function.
         struct reduct_item* free;          ///< The next free item in the free list.
         uint8_t _raw[REDUCT_ITEM_PAYLOAD_MAX];
     };

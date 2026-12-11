@@ -1,0 +1,28 @@
+(def natives (import "tests/native_identity.c" "clang" "-Iinclude"))
+
+(def first-native natives.first)
+(def second-native natives.second)
+
+(-> (world!)
+    (assert! (native? first-native) "the module should export natives")
+    (assert! (== (string? first-native) false) "a native should not be a string")
+    (assert! (== (callable? first-native) true) "a native should be callable")
+    (assert! (== (first-native) 1) "the first native should be callable on its own")
+    (assert! (== (second-native) 2) "the second native should be callable on its own")
+    (assert! (== first-native first-native) "a native should be equal to itself")
+    (assert! (!= first-native second-native) "two different natives should not be equal")
+    (assert! (!= first-native "") "a native should not be equal to the empty string")
+
+    (assert! (== println! println!) "a named native should keep its identity")
+    (assert! (== (string? println!) false) "a named native should not be a string")
+    (assert! (== (native? println!) true) "a named native should be a native")
+
+    (assert! (== (< print! println!) true) "a native with a lesser name should sort first")
+    (assert! (== (< println! print!) false) "a native with a greater name should sort last")
+    (assert! (== (<= println! println!) true) "a native should not be less than itself")
+    (assert! (== (< println! first-native) true) "a named native should sort before an anonymous one")
+    (assert! (== (< first-native println!) false) "an anonymous native should sort after a named one")
+    (assert! (== (!= (< first-native second-native) (< second-native first-native)) true) "anonymous natives should have a definite order")
+    (assert! (== (first (sort (list second-native println! first-native))) println!) "a named native should sort before anonymous ones")
+    (assert! (== (sort (list println! (list 2) "b" 3)) (list 3 "b" (list 2) println!)) "a native should sort after every number, string, and list")
+)

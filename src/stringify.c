@@ -32,19 +32,14 @@ REDUCT_API size_t reduct_stringify(reduct_t* reduct, reduct_handle_t handle, cha
         reduct_string_t* string = &item->string;
         if (!(string->flags & REDUCT_STRING_FLAG_QUOTED))
         {
-            if (reduct_string_is_native(reduct, string))
-            {
-                const char* anonymous = "anonymous";
-
-                return snprintf(buffer, size, "<native: %.*s>",
-                    string->length != 0 ? (int)string->length : (int)strlen(anonymous),
-                    string->length != 0 ? string->chars : anonymous);
-            }
-
             return snprintf(buffer, size, "%.*s", (int)string->length, string->chars);
         }
 
         return snprintf(buffer, size, "\"%.*s\"", (int)string->length, string->chars);
+    }
+    case REDUCT_ITEM_TYPE_NATIVE:
+    {
+        return snprintf(buffer, size, "<native: %s>", item->native.name != NULL ? item->native.name : "anonymous");
     }
     case REDUCT_ITEM_TYPE_LIST:
     {

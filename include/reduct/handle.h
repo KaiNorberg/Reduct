@@ -46,6 +46,7 @@ typedef enum
     REDUCT_HANDLE_TYPE_LIST,       ///< Handle is a reference to a list.
     REDUCT_HANDLE_TYPE_FUNCTION,   ///< Handle is a reference to a function.
     REDUCT_HANDLE_TYPE_CLOSURE,    ///< Handle is a reference to a closure.
+    REDUCT_HANDLE_TYPE_NATIVE,     ///< Handle is a reference to a native function.
     REDUCT_HANDLE_TYPE_ARENA,      ///< Handle is a reference to an arena.
     REDUCT_HANDLE_TYPE_RVSDG_NODE, ///< Handle is a reference to an IR node.
     REDUCT_HANDLE_TYPE_RVSDG_EDGE, ///< Handle is a reference to an IR edge.
@@ -62,6 +63,19 @@ typedef enum
 #define REDUCT_HANDLE_MASK_PTR REDUCT_HANDLE_MASK_VAL ///< Mask for item pointer bits.
 
 #define REDUCT_HANDLE_NUMBER_WIDTH 64 ///< The bit width used for shift operations on numbers.
+
+/**
+ * @brief An invalid handle.
+ */
+#define REDUCT_HANDLE_NONE ((reduct_handle_t){0})
+
+/**
+ * @brief Check if a handle is the invalid handle.
+ *
+ * @param _handle The handle.
+ * @return Non-zero if the handle is invalid, zero otherwise.
+ */
+#define REDUCT_HANDLE_IS_NONE(_handle) (((_handle)._value) == 0)
 
 /**
  * @brief Create a handle from a number.
@@ -117,6 +131,14 @@ typedef enum
  * @return The handle.
  */
 #define REDUCT_HANDLE_FROM_CLOSURE(_closure) REDUCT_HANDLE_FROM_ITEM(REDUCT_CLOSURE_TO_ITEM(_closure))
+
+/**
+ * @brief Create a handle from a native pointer.
+ *
+ * @param _native The pointer to the reduct_native_t.
+ * @return The handle.
+ */
+#define REDUCT_HANDLE_FROM_NATIVE(_native) REDUCT_HANDLE_FROM_ITEM(REDUCT_NATIVE_TO_ITEM(_native))
 
 /**
  * @brief Create a handle from an IR node pointer.
@@ -229,7 +251,8 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
  * @param _handle Pointer to the handle.
  * @return Non-zero if the handle is an item, zero otherwise.
  */
-#define REDUCT_HANDLE_IS_ITEM(_handle) ((((_handle)._value) & REDUCT_HANDLE_MASK_TAG) == REDUCT_HANDLE_TAG_ITEM)
+#define REDUCT_HANDLE_IS_ITEM(_handle) \
+    (((_handle)._value) != 0 && (((_handle)._value) & REDUCT_HANDLE_MASK_TAG) == REDUCT_HANDLE_TAG_ITEM)
 
 /**
  * @brief Check if a handle is a string.
@@ -325,18 +348,8 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
  * @param _handle Pointer to the handle.
  * @return Non-zero if the handle is a native function, zero otherwise.
  */
-#define REDUCT_HANDLE_IS_NATIVE(_reduct, _handle) \
-    (REDUCT_HANDLE_IS_STRING(_handle) && reduct_string_is_native(_reduct, REDUCT_HANDLE_TO_STRING(_handle)))
-
-/**
- * @brief Check if a handle is an intrinsic function.
- *
- * @param _reduct Pointer to the Reduct structure.
- * @param _handle Pointer to the handle.
- * @return Non-zero if the handle is an intrinsic function, zero otherwise.
- */
-#define REDUCT_HANDLE_IS_INTRINSIC(_reduct, _handle) \
-    (REDUCT_HANDLE_IS_STRING(_handle) && reduct_string_is_intrinsic(_reduct, REDUCT_HANDLE_TO_STRING(_handle)))
+#define REDUCT_HANDLE_IS_NATIVE(_handle) \
+    (REDUCT_HANDLE_IS_ITEM(_handle) && REDUCT_HANDLE_TO_ITEM(_handle)->type == REDUCT_ITEM_TYPE_NATIVE)
 
 /**
  * @brief Check if a handle is callable.
@@ -344,8 +357,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
  * @param _handle Pointer to the handle.
  * @return Non-zero if the handle is callable, zero otherwise.
  */
-#define REDUCT_HANDLE_IS_CALLABLE(_reduct, _handle) \
-    (REDUCT_HANDLE_IS_LAMBDA(_handle) || REDUCT_HANDLE_IS_NATIVE(_reduct, _handle))
+#define REDUCT_HANDLE_IS_CALLABLE(_handle) (REDUCT_HANDLE_IS_LAMBDA(_handle) || REDUCT_HANDLE_IS_NATIVE(_handle))
 
 /**
  * @brief Get the number value of a handle.
@@ -415,6 +427,14 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  * @return The closure pointer.
  */
 #define REDUCT_HANDLE_TO_CLOSURE(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->closure)
+
+/**
+ * @brief Get the native pointer of a handle.
+ *
+ * @param _handle Pointer to the handle.
+ * @return The native pointer.
+ */
+#define REDUCT_HANDLE_TO_NATIVE(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->native)
 
 /**
  * @brief Get the IR node pointer of a handle.
@@ -518,12 +538,12 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     REDUCT_HANDLE_FROM_STRING(reduct_string_lookup(_reduct, _str, strlen(_str), REDUCT_STRING_LOOKUP_NONE))
 
 /**
- * @brief Create a string handle from a native function.
+ * @brief Create a native handle from a C function.
  *
  * @param _reduct Pointer to the Reduct structure.
  * @param _fn The native function pointer.
  */
-#define REDUCT_HANDLE_CREATE_NATIVE(_reduct, _fn) REDUCT_HANDLE_FROM_STRING(reduct_string_new_native(_reduct, _fn))
+#define REDUCT_HANDLE_CREATE_NATIVE(_reduct, _fn) REDUCT_HANDLE_FROM_NATIVE(reduct_native_new(_reduct, _fn, NULL, 0))
 
 /**
  * @brief Create a future handle.

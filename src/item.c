@@ -188,6 +188,15 @@ REDUCT_API void reduct_item_deinit(reduct_t* reduct, reduct_item_t* item)
         }
     }
     break;
+    case REDUCT_ITEM_TYPE_NATIVE:
+    {
+        if (item->native.name != NULL)
+        {
+            free(item->native.name);
+            item->native.name = NULL;
+        }
+    }
+    break;
     case REDUCT_ITEM_TYPE_FUTURE:
     {
         if (item->future.error != NULL)
@@ -292,6 +301,8 @@ REDUCT_API const char* reduct_item_type_str(reduct_item_t* item)
         return "ir origin";
     case REDUCT_ITEM_TYPE_FUTURE:
         return "future";
+    case REDUCT_ITEM_TYPE_NATIVE:
+        return "native";
     default:
         return "unknown";
     }

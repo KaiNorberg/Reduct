@@ -1,6 +1,18 @@
 #include <reduct/core.h>
+#include <reduct/handle.h>
+#include <reduct/item.h>
 #include <reduct/native.h>
 #include <reduct/string.h>
+
+typedef struct reduct_native_entry
+{
+    uint32_t hash;             
+    uint32_t length;      
+    reduct_native_fn nativeFn;            
+    reduct_native_intrinsic_fn intrinsicFn;
+    char* name;                            
+    struct reduct_item* value;              
+} reduct_native_entry_t;
 
 REDUCT_API void reduct_native_global_init(reduct_native_global_t* global)
 {
@@ -26,6 +38,7 @@ REDUCT_API void reduct_native_global_deinit(reduct_native_global_t* global)
         }
         free(global->map);
     }
+
     reduct_rwmutex_destroy(&global->mutex);
 }
 
@@ -140,17 +153,7 @@ static inline reduct_native_entry_t* reduct_native_map_insert(reduct_t* reduct, 
     return entry;
 }
 
-REDUCT_API reduct_native_entry_t* reduct_native_map_find(reduct_t* reduct, uint32_t hash, const char* str, size_t len)
-{
-    assert(reduct != NULL);
-
-    reduct_rwmutex_read_lock(&reduct->global->native.mutex);
-    reduct_native_entry_t* entry = reduct_native_map_find_unlocked(reduct, hash, str, len);
-    reduct_rwmutex_read_unlock(&reduct->global->native.mutex);
-    return entry;
-}
-
-REDUCT_API void reduct_native_register(reduct_t* reduct, const reduct_native_t* array, size_t count)
+REDUCT_API void reduct_native_register(reduct_t* reduct, const reduct_native_def_t* array, size_t count)
 {
     assert(reduct != NULL);
     assert(array != NULL || count == 0);
@@ -159,7 +162,7 @@ REDUCT_API void reduct_native_register(reduct_t* reduct, const reduct_native_t* 
 
     for (size_t i = 0; i < count; i++)
     {
-        const reduct_native_t* native = &array[i];
+        const reduct_native_def_t* native = &array[i];
         size_t len = strlen(native->name);
         uint32_t hash = reduct_hash(native->name, len);
 
@@ -168,13 +171,120 @@ REDUCT_API void reduct_native_register(reduct_t* reduct, const reduct_native_t* 
         {
             entry->nativeFn = native->nativeFn;
             entry->intrinsicFn = native->intrinsicFn;
+
+            if (entry->value != NULL)
+            {
+                if (native->nativeFn != NULL)
+                {
+                    entry->value->native.function = native->nativeFn;
+                }
+                else
+                {
+                    reduct_item_release(entry->value);
+                    entry->value = NULL;
+                }
+            }
             continue;
         }
 
         entry = reduct_native_map_insert(reduct, hash, native->name, len);
         entry->nativeFn = native->nativeFn;
         entry->intrinsicFn = native->intrinsicFn;
+        entry->value = NULL;
     }
 
     reduct_rwmutex_write_unlock(&reduct->global->native.mutex);
+}
+
+REDUCT_API reduct_native_t* reduct_native_new(reduct_t* reduct, reduct_native_fn function, const char* name, size_t len)
+{
+    assert(reduct != NULL);
+    assert(function != NULL);
+    assert(name != NULL || len == 0);
+
+    REDUCT_ERROR_ASSERT(reduct, len <= UINT32_MAX, "native name is too long, the maximum length is %u", UINT32_MAX);
+
+    reduct_item_t* item = reduct_item_new(reduct);
+    item->type = REDUCT_ITEM_TYPE_NATIVE;
+
+    reduct_native_t* native = &item->native;
+    native->length = 0;
+    native->function = function;
+    native->name = NULL;
+    native->nameLength = 0;
+
+    if (name != NULL && len != 0)
+    {
+        native->name = malloc(len + 1);
+        if (native->name == NULL)
+        {
+            REDUCT_ERROR_INTERNAL(reduct, "out of memory");
+        }
+
+        memcpy(native->name, name, len);
+        native->name[len] = '\0';
+        native->nameLength = (uint32_t)len;
+    }
+
+    return native;
+}
+
+static inline reduct_item_t* reduct_native_entry_value(reduct_t* reduct, reduct_native_entry_t* entry)
+{
+    assert(reduct != NULL);
+    assert(entry != NULL);
+
+    if (entry->value != NULL || entry->nativeFn == NULL)
+    {
+        return entry->value;
+    }
+
+    reduct_item_t* value = REDUCT_NATIVE_TO_ITEM(reduct_native_new(reduct, entry->nativeFn, entry->name, entry->length));
+    reduct_item_retain(value);
+    entry->value = value;
+
+    return value;
+}
+
+REDUCT_API reduct_native_resolution_t reduct_native_resolve(reduct_t* reduct, reduct_string_t* string)
+{
+    assert(reduct != NULL);
+    assert(string != NULL);
+
+    uint32_t hash = reduct_string_hash(string);
+
+    reduct_native_resolution_t resolution = {REDUCT_HANDLE_NONE, NULL};
+
+    bool callable = false;
+
+    reduct_rwmutex_read_lock(&reduct->global->native.mutex);
+    reduct_native_entry_t* entry = reduct_native_map_find_unlocked(reduct, hash, string->chars, string->length);
+    if (entry != NULL)
+    {
+        resolution.intrinsic = entry->intrinsicFn;
+        callable = entry->nativeFn != NULL;
+        if (entry->value != NULL)
+        {
+            resolution.native = REDUCT_HANDLE_FROM_ITEM(entry->value);
+        }
+    }
+    reduct_rwmutex_read_unlock(&reduct->global->native.mutex);
+
+    if (callable && REDUCT_HANDLE_IS_NONE(resolution.native))
+    {
+        reduct_rwmutex_write_lock(&reduct->global->native.mutex);
+        entry = reduct_native_map_find_unlocked(reduct, hash, string->chars, string->length);
+        if (entry != NULL)
+        {
+            resolution.intrinsic = entry->intrinsicFn;
+            reduct_item_t* value = reduct_native_entry_value(reduct, entry);
+            if (value != NULL)
+            {
+                resolution.native = REDUCT_HANDLE_FROM_ITEM(value);
+            }
+        }
+        reduct_rwmutex_write_unlock(&reduct->global->native.mutex);
+    }
+
+    return resolution;
 }

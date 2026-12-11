@@ -10,6 +10,11 @@
 
 REDUCT_API reduct_handle_type_t reduct_handle_get_type(reduct_handle_t handle)
 {
+    if (REDUCT_HANDLE_IS_NONE(handle))
+    {
+        return REDUCT_HANDLE_TYPE_NONE;
+    }
+
     if (REDUCT_HANDLE_IS_NUMBER(handle))
     {
         return REDUCT_HANDLE_TYPE_NUMBER;
@@ -42,6 +47,10 @@ REDUCT_API reduct_handle_type_t reduct_handle_get_type(reduct_handle_t handle)
     case REDUCT_ITEM_TYPE_CLOSURE:
     {
         return REDUCT_HANDLE_TYPE_CLOSURE;
+    }
+    case REDUCT_ITEM_TYPE_NATIVE:
+    {
+        return REDUCT_HANDLE_TYPE_NATIVE;
     }
     case REDUCT_ITEM_TYPE_ARENA:
     {
@@ -82,6 +91,8 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type)
         return "function";
     case REDUCT_HANDLE_TYPE_CLOSURE:
         return "closure";
+    case REDUCT_HANDLE_TYPE_NATIVE:
+        return "native";
     case REDUCT_HANDLE_TYPE_ARENA:
         return "arena";
     case REDUCT_HANDLE_TYPE_RVSDG_NODE:
@@ -93,6 +104,33 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type)
     default:
         return "unknown";
     }
+}
+
+static inline int64_t reduct_handle_native_compare(reduct_native_t* a, reduct_native_t* b)
+{
+    assert(a != NULL);
+    assert(b != NULL);
+
+    if (a->name != NULL && b->name != NULL)
+    {
+        uint32_t minLen = REDUCT_MIN(a->nameLength, b->nameLength);
+        int res = memcmp(a->name, b->name, minLen);
+        if (res != 0)
+        {
+            return (int64_t)res;
+        }
+
+        return (int64_t)a->nameLength - (int64_t)b->nameLength;
+    }
+
+    if (a->name != NULL || b->name != NULL)
+    {
+        return a->name != NULL ? -1 : 1;
+    }
+
+    uintptr_t pointerA = (uintptr_t)a->function;
+    uintptr_t pointerB = (uintptr_t)b->function;
+    return (pointerA > pointerB) - (pointerA < pointerB);
 }
 
 REDUCT_API bool reduct_handle_is_equal(reduct_t* reduct, reduct_handle_t a, reduct_handle_t b)
@@ -129,6 +167,11 @@ REDUCT_API bool reduct_handle_is_equal(reduct_t* reduct, reduct_handle_t a, redu
         reduct_string_t* stringA = &itemA->string;
         reduct_string_t* stringB = &itemB->string;
         return reduct_string_ensure_interned(reduct, stringA) == reduct_string_ensure_interned(reduct, stringB);
+    }
+
+    if (itemA->type == REDUCT_ITEM_TYPE_NATIVE)
+    {
+        return reduct_handle_native_compare(&itemA->native, &itemB->native) == 0;
     }
 
     if (itemA->type == REDUCT_ITEM_TYPE_LIST)
@@ -180,10 +223,15 @@ REDUCT_API int64_t reduct_handle_compare(reduct_t* reduct, reduct_handle_t a, re
         double db = reduct_handle_require_number(reduct, b);
         return (da > db) - (da < db);
     }
+    case REDUCT_HANDLE_TYPE_NATIVE:
+    {
+        return reduct_handle_native_compare(REDUCT_HANDLE_TO_NATIVE(a), REDUCT_HANDLE_TO_NATIVE(b));
+    }
     case REDUCT_HANDLE_TYPE_STRING:
     {
         reduct_string_t* stringA = REDUCT_HANDLE_TO_STRING(a);
         reduct_string_t* stringB = REDUCT_HANDLE_TO_STRING(b);
+
         uint32_t minLen = REDUCT_MIN(stringA->length, stringB->length);
         int res = memcmp(stringA->chars, stringB->chars, minLen);
         if (res != 0)

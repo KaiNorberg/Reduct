@@ -442,12 +442,12 @@ static reduct_rvsdg_origin_t* reduct_build_import(reduct_builder_t* builder, red
     assert(builder != NULL);
     assert(list != NULL);
 
-    REDUCT_BUILD_ERROR_ASSERT(builder, list->length == 1 || list->length == 2 || list->length == 3,
+    REDUCT_BUILD_ERROR_ASSERT(builder, list->length >= 2 && list->length <= 4,
         "import: expected 1, 2, or 3 arguments, got %zu", (size_t)list->length - 1);
 
     reduct_handle_t path = list->handles[1];
-    reduct_handle_t compiler = (list->length == 2) ? list->handles[2] : REDUCT_HANDLE_NIL(builder->reduct);
-    reduct_handle_t compilerArgs = (list->length == 3) ? list->handles[3] : REDUCT_HANDLE_NIL(builder->reduct);
+    reduct_handle_t compiler = (list->length >= 3) ? list->handles[2] : REDUCT_HANDLE_NIL(builder->reduct);
+    reduct_handle_t compilerArgs = (list->length == 4) ? list->handles[3] : REDUCT_HANDLE_NIL(builder->reduct);
     reduct_handle_t ast = reduct_module_import(builder->reduct, path, compiler, compilerArgs);
 
     return reduct_build_generic_block(builder, ast, 0);
@@ -930,7 +930,7 @@ REDUCT_BUILD_INTRINSIC_COMPARISON(less_equal, REDUCT_OPCODE_LE)
 REDUCT_BUILD_INTRINSIC_COMPARISON(greater, REDUCT_OPCODE_GT)
 REDUCT_BUILD_INTRINSIC_COMPARISON(greater_equal, REDUCT_OPCODE_GE)
 
-const reduct_native_t reductIntrinsics[UINT8_MAX + 1] = {
+const reduct_native_def_t reductIntrinsics[UINT8_MAX + 1] = {
     {"quote", NULL, reduct_build_quote},
     {"do", NULL, reduct_build_do},
     {"lambda", NULL, reduct_build_lambda},
@@ -971,8 +971,18 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_string(reduct_builder
     assert(builder != NULL);
 
     reduct_string_t* string = REDUCT_HANDLE_TO_STRING(handle);
-    if (string->flags & REDUCT_STRING_FLAG_QUOTED || reduct_string_is_intrinsic(builder->reduct, string) ||
-        reduct_string_is_native(builder->reduct, string))
+    if (string->flags & REDUCT_STRING_FLAG_QUOTED)
+    {
+        return reduct_build_constant(builder, handle);
+    }
+
+    reduct_native_resolution_t resolution = reduct_native_resolve(builder->reduct, string);
+    if (!REDUCT_HANDLE_IS_NONE(resolution.native))
+    {
+        return reduct_build_constant(builder, resolution.native);
+    }
+
+    if (resolution.intrinsic != NULL)
     {
         return reduct_build_constant(builder, handle);
     }
@@ -1055,10 +1065,19 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_list(reduct_builder_t
         return reduct_build_generic_list(builder, handle, 0, REDUCT_OPCODE_LIST);
     }
 
-    if (REDUCT_HANDLE_IS_INTRINSIC(builder->reduct, head))
+    if (REDUCT_HANDLE_IS_STRING(head))
     {
-        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(head);
-        return string->intrinsic(builder, list);
+        reduct_native_resolution_t resolution = reduct_native_resolve(builder->reduct,
+            REDUCT_HANDLE_TO_STRING(head));
+        if (resolution.intrinsic != NULL)
+        {
+            return resolution.intrinsic(builder, list);
+        }
+
+        if (!REDUCT_HANDLE_IS_NONE(resolution.native))
+        {
+            return reduct_build_call(builder, reduct_build_constant(builder, resolution.native), list, 1);
+        }
     }
 
     reduct_rvsdg_origin_t* callable = reduct_build_handle(builder, head);
@@ -1091,6 +1110,10 @@ static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, red
     else if (REDUCT_HANDLE_IS_LIST(handle))
     {
         out = reduct_build_dispatch_list(builder, handle);
+    }
+    else if (REDUCT_HANDLE_IS_NATIVE(handle))
+    {
+        out = reduct_build_constant(builder, handle);
     }
     else
     {
@@ -1195,7 +1218,7 @@ REDUCT_API void reduct_build_register_intrinsics(struct reduct* reduct)
     {
         if (reductIntrinsics[i].name != NULL)
         {
-            reduct_native_register(reduct, (reduct_native_t*)&reductIntrinsics[i], 1);
+            reduct_native_register(reduct, (reduct_native_def_t*)&reductIntrinsics[i], 1);
         }
     }
 }

@@ -378,12 +378,12 @@ LABEL_C_OP(label_call, {
 
         DISPATCH();
     }
-    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(reduct, valC)))
+    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(valC)))
     {
-        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(valC);
+        reduct_native_t* native = REDUCT_HANDLE_TO_NATIVE(valC);
 
-        assert(string->native != NULL);
-        reduct_handle_t res = string->native(reduct, b, &r[a]);
+        assert(native->function != NULL);
+        reduct_handle_t res = native->function(reduct, b, &r[a]);
 
         UPDATE_STATE();
         r[a] = res;
@@ -422,12 +422,12 @@ LABEL_C_OP(label_tailcall, {
 
         DISPATCH();
     }
-    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(reduct, valC)))
+    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(valC)))
     {
-        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(valC);
+        reduct_native_t* native = REDUCT_HANDLE_TO_NATIVE(valC);
 
-        assert(string->native != NULL);
-        reduct_handle_t res = string->native(reduct, b, &r[a]);
+        assert(native->function != NULL);
+        reduct_handle_t res = native->function(reduct, b, &r[a]);
 
         frame = &reduct->eval.frames[reduct->eval.frameCount - 1];
         reduct->eval.regs[frame->base] = res;
@@ -542,7 +542,7 @@ OP_SHIFT(label_shr, >>, "right")
 LABEL_C_OP(label_fork, {
     DECODE_A();
     DECODE_B();
-    if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_CALLABLE(reduct, valC)))
+    if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_CALLABLE(valC)))
     {
         if (REDUCT_HANDLE_IS_NIL(valC))
         {
@@ -699,12 +699,12 @@ REDUCT_API reduct_handle_t reduct_eval_call(reduct_t* reduct, reduct_handle_t ca
         return result;
     }
 
-    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(reduct, callable)))
+    if (REDUCT_LIKELY(REDUCT_HANDLE_IS_NATIVE(callable)))
     {
-        reduct_string_t* string = REDUCT_HANDLE_TO_STRING(callable);
+        reduct_native_t* native = REDUCT_HANDLE_TO_NATIVE(callable);
 
-        assert(string->native != NULL);
-        return string->native(reduct, argc, argv);
+        assert(native->function != NULL);
+        return native->function(reduct, argc, argv);
     }
 
     if (REDUCT_HANDLE_IS_NIL(callable))

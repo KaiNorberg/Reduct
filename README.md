@@ -380,7 +380,7 @@ Reduct defines a total ordering for all possible items. This is used by comparis
 The ordering of types is defined as:
 
 ```plaintext
-number < string < list
+number < string < list < native
 ```
 
 The following rules apply:
@@ -388,6 +388,9 @@ The following rules apply:
 - **number:** Compared by numeric value, a greater value is considered larger.
 - **string:** Compared lexicographically by their ASCII characters, or by their length if one is a prefix of the other.
 - **list:** Compared item by item. A list is considered "less than" another if its first non-equal item is lesser than the other list's first non-equal item, or by their length if one is a prefix of the other.
+- **native:** Compared lexicographically by their name. A native without a name sorts after every named native, and is ordered by the function it calls.
+
+Lambdas are not data, sort between lists and natives, and compare by identity.
 
 For example, all following expressions are true:
 
@@ -398,6 +401,8 @@ For example, all following expressions are true:
 (< "apple" "apples")
 (< (1 2) (1 3))
 (< (1 2) (1 2 3))
+(< print! println!)
+(< "zebra" println!)
 ```
 
 ## Locals
@@ -644,10 +649,10 @@ reduct_handle_t my_native(reduct_t* reduct, reduct_size_t argc, reduct_handle_t*
 
 // ...
 
-reduct_native_t natives[] = {
+reduct_native_def_t natives[] = {
     {"my-native", my_native},
 };
-reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_t));
+reduct_native_register(reduct, natives, sizeof(natives) / sizeof(reduct_native_def_t));
 ```
 
 All Reduct standard library functions are available in C, for example, `reduct_is_string()`, `reduct_assoc()`, etc.
@@ -1166,7 +1171,7 @@ Returns the value bitwise shifted right.
 
 **`(== <item> <item> {item}) -> <true|false>`**
 
-Returns `true` if all arguments are equal (numerically if all are numbers, otherwise by string comparison), otherwise `false`.
+Returns `true` if all arguments are equal, comparing numbers numerically and other items by the same rules that order them, otherwise `false`.
 
 Will stop evaluating arguments as soon as one is not equal.
 

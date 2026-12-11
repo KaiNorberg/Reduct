@@ -37,7 +37,7 @@ REDUCT_API reduct_future_t* reduct_future_new(struct reduct* reduct, reduct_hand
     reduct_handle_t* argv)
 {
     assert(reduct != NULL);
-    assert(REDUCT_HANDLE_IS_CALLABLE(reduct, callable));
+    assert(REDUCT_HANDLE_IS_CALLABLE(callable));
     assert(argc == 0 || argv != NULL);
 
     reduct_item_t* item = reduct_item_new(reduct);
