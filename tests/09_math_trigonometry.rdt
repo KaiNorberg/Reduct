@@ -52,5 +52,5 @@
 
     (assert! (number? (rand! 1 10)) "rand! should return a number")
 
-    (assert! (== (seed! 42) ()) "seed! should return nil")
+    (assert! (none? (seed! 42)) "seed! should return none")
 )

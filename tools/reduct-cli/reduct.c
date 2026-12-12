@@ -393,7 +393,7 @@ static int reduct_cli_execute(reduct_t* reduct, const reduct_cli_options_t* opti
     size_t sourceLength)
 {
     const double start = reduct_cli_seconds();
-    reduct_handle_t ast = REDUCT_HANDLE_NIL(reduct);
+    reduct_handle_t ast = REDUCT_HANDLE_NONE();
 
     if (options->source == REDUCT_CLI_SOURCE_EXPRESSION)
     {

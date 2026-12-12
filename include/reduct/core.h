@@ -48,7 +48,6 @@ typedef struct reduct_global
 {
     size_t argumentCount;
     char* const* arguments;
-    reduct_handle_t nil;
     struct timespec startTime; ///< The time the process started, used to report the uptime.
     reduct_module_global_t module;
     struct reduct* threads;

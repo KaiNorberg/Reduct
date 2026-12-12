@@ -23,7 +23,7 @@
 
     (assert! (== (find big is-even) 0) "find should return the first matching item, not one from another chunk")
     (assert! (== (find big (lambda (x) (== x 517))) 517) "find should return the matching item")
-    (assert! (== (find big (lambda (x) (> x 5000))) ()) "find should return nil when no item matches")
+    (assert! (none? (find big (lambda (x) (> x 5000)))) "find should return none when no item matches")
 
     (assert! (== (len nested) 300) "map should support nested parallel evaluation")
     (assert! (== (nth nested 0) 19900) "nested parallel map should compute every inner list")

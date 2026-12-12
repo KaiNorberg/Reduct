@@ -138,8 +138,6 @@ REDUCT_API void reduct_gc(reduct_t* reduct)
 
     if (atomic_exchange(&gc->requested, false))
     {
-        reduct_item_mark(REDUCT_HANDLE_TO_ITEM(reduct->global->nil));
-
         for (size_t i = 0; i < reduct->global->threadCount; i++)
         {
             reduct_t* thread = &reduct->global->threads[i];

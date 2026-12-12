@@ -1,6 +1,6 @@
 (def binary-search (lambda (arr target low high)
     (if {low > high}
-        nil
+        none
         (do
             (def mid (floor {low + {high - low} / 2}))
             (def val (nth arr mid))
@@ -60,7 +60,7 @@
 (-> (world!)
     (assert! (== (binary-search sorted-nums 30 0 9) 2) "binary-search should find index of 30")
     (assert! (== (binary-search sorted-nums 100 0 9) 9) "binary-search should find index of 100")
-    (assert! (== (binary-search sorted-nums 5 0 9) nil) "binary-search should return nil if not found")
+    (assert! (none? (binary-search sorted-nums 5 0 9)) "binary-search should return none if not found")
 
     (println! (quick-sort unsorted))
     (assert! (== (quick-sort unsorted) (list 1 2 3 5 7 8)) "quick-sort should sort the list")

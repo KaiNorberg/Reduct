@@ -10,6 +10,21 @@
 
 REDUCT_API reduct_handle_type_t reduct_handle_get_type(reduct_handle_t handle)
 {
+    if (REDUCT_HANDLE_IS_UNSET(handle))
+    {
+        return REDUCT_HANDLE_TYPE_UNSET;
+    }
+
+    if (REDUCT_HANDLE_IS_TRUE(handle))
+    {
+        return REDUCT_HANDLE_TYPE_TRUE;
+    }
+
+    if (REDUCT_HANDLE_IS_FALSE(handle))
+    {
+        return REDUCT_HANDLE_TYPE_FALSE;
+    }
+
     if (REDUCT_HANDLE_IS_NONE(handle))
     {
         return REDUCT_HANDLE_TYPE_NONE;
@@ -30,7 +45,7 @@ REDUCT_API reduct_handle_type_t reduct_handle_get_type(reduct_handle_t handle)
     {
     case REDUCT_ITEM_TYPE_NONE:
     {
-        return REDUCT_HANDLE_TYPE_NONE;
+        return REDUCT_HANDLE_TYPE_UNKNOWN;
     }
     case REDUCT_ITEM_TYPE_STRING:
     {
@@ -79,6 +94,12 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type)
 {
     switch (type)
     {
+    case REDUCT_HANDLE_TYPE_UNSET:
+        return "unset";
+    case REDUCT_HANDLE_TYPE_TRUE:
+        return "true";
+    case REDUCT_HANDLE_TYPE_FALSE:
+        return "false";
     case REDUCT_HANDLE_TYPE_NONE:
         return "none";
     case REDUCT_HANDLE_TYPE_NUMBER:

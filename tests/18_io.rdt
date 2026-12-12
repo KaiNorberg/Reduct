@@ -30,7 +30,7 @@
 (def piped (assert! read-three (== read-three "HELLO WORLD") "to-file! should write the threaded value and pass it on"))
 
 (def missing (stat! piped (concat dir "/missing.txt")))
-(def absent (assert! missing (nil? missing) "stat! should return nil for a path that is missing"))
+(def absent (assert! missing (none? missing) "stat! should return none for a path that is missing"))
 
 (def written-lines (write-file! absent lines-file "one\ntwo\nthree\n"))
 (def in (open! written-lines lines-file "r"))
@@ -43,7 +43,10 @@
 (def remainder (read-all! first-line in-again))
 (def read-some (assert! remainder (== (list first-line remainder) (list "one" "two\nthree\n"))
     "read-line! should read the first line and read-all! everything that is left"))
-(def closed-again (close! read-some in-again))
+(def at-end (assert! read-some
+    (and (none? (read-line! read-some in-again)) (none? (read! read-some in-again 4)))
+    "read! and read-line! should return none at the end of a stream"))
+(def closed-again (close! at-end in-again))
 
 (def in-third (open! closed-again lines-file "r"))
 (def head (read! in-third in-third 4))
@@ -74,7 +77,15 @@
 (def listed-dir (assert! listing (== listing (list "a.txt" "b.txt" "c.txt" "lines.txt"))
     "read-dir! should list the entries of a directory"))
 
-(def renamed (rename! listed-dir (concat dir "/c.txt") (concat dir "/d.txt")))
+(def subdir (concat dir "/sub"))
+(def made-sub (-> listed-dir (mkdir! subdir)))
+(def empty-dir (assert! made-sub (empty? (read-dir! made-sub subdir))
+    "read-dir! should return an empty list for a directory with no entries"))
+(def missing-dir (assert! empty-dir (none? (read-dir! empty-dir (concat dir "/nope")))
+    "read-dir! should return none for a directory that does not exist"))
+(def sub-removed (remove! missing-dir subdir))
+
+(def renamed (rename! sub-removed (concat dir "/c.txt") (concat dir "/d.txt")))
 (def after-rename (read-dir! renamed dir))
 (def renamed-check (assert! after-rename (contains? after-rename "d.txt") "rename! should rename a file"))
 
@@ -112,4 +123,4 @@
     (cleanup (list "a.txt" "b.txt" "c.txt" "d.txt" "lines.txt"))
     (remove! dir)))
 
-(assert! cleaned (nil? (stat! cleaned dir)) "the test directory should be gone")
+(assert! cleaned (none? (stat! cleaned dir)) "the test directory should be gone")

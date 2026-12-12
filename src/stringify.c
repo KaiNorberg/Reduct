@@ -9,9 +9,24 @@ REDUCT_API size_t reduct_stringify(reduct_t* reduct, reduct_handle_t handle, cha
     assert(reduct != NULL);
     assert(buffer != NULL || size == 0);
 
-    if (REDUCT_HANDLE_IS_NIL(handle))
+    if (REDUCT_HANDLE_IS_TRUE(handle))
     {
-        return snprintf(buffer, size, "<nil>");
+        return snprintf(buffer, size, "true");
+    }
+
+    if (REDUCT_HANDLE_IS_FALSE(handle))
+    {
+        return snprintf(buffer, size, "false");
+    }
+
+    if (REDUCT_HANDLE_IS_NONE(handle))
+    {
+        return snprintf(buffer, size, "none");
+    }
+
+    if (REDUCT_HANDLE_IS_UNSET(handle))
+    {
+        return snprintf(buffer, size, "<unset>");
     }
 
     if (!REDUCT_HANDLE_IS_ITEM(handle))

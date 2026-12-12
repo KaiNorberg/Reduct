@@ -254,7 +254,7 @@ REDUCT_API reduct_native_resolution_t reduct_native_resolve(reduct_t* reduct, re
 
     uint32_t hash = reduct_string_hash(string);
 
-    reduct_native_resolution_t resolution = {REDUCT_HANDLE_NONE, NULL};
+    reduct_native_resolution_t resolution = {REDUCT_HANDLE_UNSET, NULL};
 
     bool callable = false;
 
@@ -271,7 +271,7 @@ REDUCT_API reduct_native_resolution_t reduct_native_resolve(reduct_t* reduct, re
     }
     reduct_rwmutex_read_unlock(&reduct->global->native.mutex);
 
-    if (callable && REDUCT_HANDLE_IS_NONE(resolution.native))
+    if (callable && REDUCT_HANDLE_IS_UNSET(resolution.native))
     {
         reduct_rwmutex_write_lock(&reduct->global->native.mutex);
         entry = reduct_native_map_find_unlocked(reduct, hash, string->chars, string->length);

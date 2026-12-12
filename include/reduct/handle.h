@@ -27,6 +27,9 @@ struct reduct;
  * | Tag (16 bits)   | Payload (48 bits)                 |
  * |-----------------|-----------------------------------|
  * | `0x0000`        | Item Pointer (`reduct_item_t*`)   |
+ * | `0x0001`        | `true` (constant)                 |
+ * | `0x0002`        | `false` (constant)                |
+ * | `0x0003`        | `none` (constant)                 |
  * | `0x0007...FFFF` | Number (Shifted IEEE 754 double)  |
  *
  * @see [Wikipedia Tagged pointer](https://en.wikipedia.org/wiki/Tagged_pointer)
@@ -40,7 +43,7 @@ struct reduct;
  */
 typedef enum
 {
-    REDUCT_HANDLE_TYPE_NONE = 0,   ///< Invalid type.
+    REDUCT_HANDLE_TYPE_UNSET = 0,  ///< Invalid type.
     REDUCT_HANDLE_TYPE_NUMBER,     ///< Handle is a number.
     REDUCT_HANDLE_TYPE_STRING,     ///< Handle is a reference to a string.
     REDUCT_HANDLE_TYPE_LIST,       ///< Handle is a reference to a list.
@@ -51,12 +54,28 @@ typedef enum
     REDUCT_HANDLE_TYPE_RVSDG_NODE, ///< Handle is a reference to an IR node.
     REDUCT_HANDLE_TYPE_RVSDG_EDGE, ///< Handle is a reference to an IR edge.
     REDUCT_HANDLE_TYPE_FUTURE,     ///< Handle is a reference to a future.
+    REDUCT_HANDLE_TYPE_TRUE,       ///< Handle is the constant true.
+    REDUCT_HANDLE_TYPE_FALSE,      ///< Handle is the constant false.
+    REDUCT_HANDLE_TYPE_NONE,       ///< Handle is the constant none, an absent value.
     REDUCT_HANDLE_TYPE_UNKNOWN     ///< Handle is corrupt or otherwise invalid.
 } reduct_handle_type_t;
 
 #define REDUCT_HANDLE_OFFSET_NUMBER 0x0007000000000000ULL ///< Offset used for encoding doubles.
 
 #define REDUCT_HANDLE_TAG_ITEM 0x0000000000000000ULL ///< Tag for item handles.
+#define REDUCT_HANDLE_TAG_TRUE 0x0001000000000000ULL ///< Tag for the constant true.
+#define REDUCT_HANDLE_TAG_FALSE 0x0002000000000000ULL ///< Tag for the constant false.
+#define REDUCT_HANDLE_TAG_NONE 0x0003000000000000ULL ///< Tag for the constant none, an absent value.
+
+/**
+ * @brief The first tag that is falsy.
+ */
+#define REDUCT_HANDLE_TAG_FALSY_LOW REDUCT_HANDLE_TAG_FALSE
+
+/**
+ * @brief The width of the region of handle values which are falsy.
+ */
+#define REDUCT_HANDLE_FALSY_WIDTH 0x0002000000000000ULL
 
 #define REDUCT_HANDLE_MASK_TAG 0xFFFF000000000000ULL  ///< Mask for handle tag bits.
 #define REDUCT_HANDLE_MASK_VAL 0x0000FFFFFFFFFFFFULL  ///< Mask for handle value bits.
@@ -65,17 +84,19 @@ typedef enum
 #define REDUCT_HANDLE_NUMBER_WIDTH 64 ///< The bit width used for shift operations on numbers.
 
 /**
- * @brief An invalid handle.
+ * @brief An unset handle, used to signal the absence of a C-level handle.
+ *
+ * This is not a valid Reduct value. Use @ref REDUCT_HANDLE_NONE for an absent value.
  */
-#define REDUCT_HANDLE_NONE ((reduct_handle_t){0})
+#define REDUCT_HANDLE_UNSET ((reduct_handle_t){0})
 
 /**
- * @brief Check if a handle is the invalid handle.
+ * @brief Check if a handle is unset.
  *
  * @param _handle The handle.
- * @return Non-zero if the handle is invalid, zero otherwise.
+ * @return Non-zero if the handle is unset, zero otherwise.
  */
-#define REDUCT_HANDLE_IS_NONE(_handle) (((_handle)._value) == 0)
+#define REDUCT_HANDLE_IS_UNSET(_handle) (((_handle)._value) == 0)
 
 /**
  * @brief Create a handle from a number.
@@ -183,10 +204,9 @@ typedef enum
 /**
  * @brief Create a boolean handle from a C condition.
  *
- * @param _reduct Pointer to the Reduct structure.
  * @param _cond The condition to evaluate.
  */
-#define REDUCT_HANDLE_FROM_BOOL(_reduct, _cond) ((_cond) ? REDUCT_HANDLE_TRUE() : REDUCT_HANDLE_FALSE(_reduct))
+#define REDUCT_HANDLE_FROM_BOOL(_cond) ((_cond) ? REDUCT_HANDLE_TRUE() : REDUCT_HANDLE_FALSE())
 
 /**
  * @brief Create a handle from a future pointer.
@@ -229,20 +249,12 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 #define REDUCT_HANDLE_GET_TYPE_STRING(_handle) (reduct_handle_type_string(reduct_handle_get_type(_handle)))
 
 /**
- * @brief Check if a handle is nil (an empty list).
- *
- * @param _handle Pointer to the handle.
- * @return Non-zero if the handle is nil, zero otherwise.
- */
-#define REDUCT_HANDLE_IS_NIL(_handle) (REDUCT_HANDLE_IS_LIST(_handle) && REDUCT_HANDLE_TO_LIST(_handle)->length == 0)
-
-/**
- * @brief Check if a handle is empty (nil or empty string).
+ * @brief Check if a handle is empty (an empty list or an empty string).
  *
  * @param _handle Pointer to the handle.
  */
 #define REDUCT_HANDLE_IS_EMPTY(_handle) \
-    (REDUCT_HANDLE_IS_NIL(_handle) || \
+    ((REDUCT_HANDLE_IS_LIST(_handle) && REDUCT_HANDLE_TO_LIST(_handle)->length == 0) || \
         (REDUCT_HANDLE_IS_STRING(_handle) && REDUCT_HANDLE_TO_STRING(_handle)->length == 0))
 
 /**
@@ -575,19 +587,43 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     (REDUCT_HANDLE_IS_FUTURE(_handle) ? reduct_future_join(_reduct, REDUCT_HANDLE_TO_FUTURE(_handle)) : (_handle))
 
 /**
- * @brief Get the constant nil handle.
- *
- * @param _reduct Pointer to the Reduct structure.
+ * @brief Get the constant true handle.
  */
-#define REDUCT_HANDLE_NIL(_reduct) ((_reduct)->global->nil)
-/**
- * @brief Get the constant false (nil) handle.
- *
- * @param _reduct Pointer to the Reduct structure.
- */
-#define REDUCT_HANDLE_FALSE(_reduct) REDUCT_HANDLE_NIL(_reduct)
+#define REDUCT_HANDLE_TRUE() ((reduct_handle_t){REDUCT_HANDLE_TAG_TRUE})
 
-#define REDUCT_HANDLE_TRUE() REDUCT_HANDLE_FROM_NUMBER(1.0) ///< Constant true handle.
+/**
+ * @brief Get the constant false handle.
+ */
+#define REDUCT_HANDLE_FALSE() ((reduct_handle_t){REDUCT_HANDLE_TAG_FALSE})
+
+/**
+ * @brief Get the constant none handle, which represents an absent value.
+ */
+#define REDUCT_HANDLE_NONE() ((reduct_handle_t){REDUCT_HANDLE_TAG_NONE})
+
+/**
+ * @brief Check if a handle is the constant true.
+ */
+#define REDUCT_HANDLE_IS_TRUE(_handle) (((_handle)._value) == REDUCT_HANDLE_TAG_TRUE)
+
+/**
+ * @brief Check if a handle is the constant false.
+ */
+#define REDUCT_HANDLE_IS_FALSE(_handle) (((_handle)._value) == REDUCT_HANDLE_TAG_FALSE)
+
+/**
+ * @brief Check if a handle is the constant none.
+ */
+#define REDUCT_HANDLE_IS_NONE(_handle) (((_handle)._value) == REDUCT_HANDLE_TAG_NONE)
+
+/**
+ * @brief Check if a handle carries its value in the handle itself rather than in an item.
+ *
+ * Numbers, true, false and none are all constants.
+ */
+#define REDUCT_HANDLE_IS_CONSTANT(_handle) \
+    (REDUCT_HANDLE_IS_NUMBER(_handle) || REDUCT_HANDLE_IS_TRUE(_handle) || REDUCT_HANDLE_IS_FALSE(_handle) || \
+        REDUCT_HANDLE_IS_NONE(_handle))
 
 #define REDUCT_HANDLE_PI() REDUCT_HANDLE_FROM_NUMBER(REDUCT_PI) ///< Constant pi handle.
 
@@ -687,12 +723,25 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 
 /**
  * @brief Check if a handle is truthy.
+ * 
+ * @note This works since values smaller than `REDUCT_HANDLE_TAG_FALSY_LOW` will underflow to a huge value while values larger than `REDUCT_HANDLE_TAG_FALSY_LOW` will remain higher than `REDUCT_HANDLE_FALSY_WIDTH`.
  *
  * @param _handle Pointer to the handle.
- * @return `true` if the handle is truthy, `false` otherwise.
+ * @return Non-zero if the handle is truthy, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_TRUTHY(_handle) \
-    (!REDUCT_HANDLE_IS_LIST(_handle) || REDUCT_HANDLE_TO_LIST(_handle)->length != 0)
+    (((_handle)._value - REDUCT_HANDLE_TAG_FALSY_LOW) >= REDUCT_HANDLE_FALSY_WIDTH)
+
+/**
+ * @brief Check if a handle is falsy.
+ *
+ * @see REDUCT_HANDLE_IS_TRUTHY()
+ * 
+ * @param _handle Pointer to the handle.
+ * @return Non-zero if the handle is falsy, zero otherwise.
+ */
+#define REDUCT_HANDLE_IS_FALSY(_handle) \
+    (((_handle)._value - REDUCT_HANDLE_TAG_FALSY_LOW) < REDUCT_HANDLE_FALSY_WIDTH)
 
 /**
  * @brief Retain a handle, preventing its referenced item from being collected by the garbage collector.

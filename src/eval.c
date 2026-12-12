@@ -174,7 +174,7 @@ static reduct_handle_t reduct_eval_run(reduct_t* reduct, uint32_t initialFrameCo
     reduct_handle_t* r = regs + frame->base;
     reduct_handle_t* k = frame->constants;
     reduct_inst_t inst;
-    reduct_handle_t result = REDUCT_HANDLE_NIL(reduct);
+    reduct_handle_t result = REDUCT_HANDLE_NONE();
     bool shouldFork = reduct_task_queue_size(&reduct->global->task) <= reduct->global->threadCount * 2;
 
     // clang-format off
@@ -219,7 +219,7 @@ LABEL_C_OP(_label, { \
 LABEL_C_OP(_label, { \
     DECODE_A(); \
     DECODE_B(); \
-    r[a] = REDUCT_HANDLE_FROM_BOOL(reduct, REDUCT_HANDLE_COMPARE_FAST(reduct, r[b], valC, _op)); \
+    r[a] = REDUCT_HANDLE_FROM_BOOL(REDUCT_HANDLE_COMPARE_FAST(reduct, r[b], valC, _op)); \
     DISPATCH(); \
 })
 
@@ -392,9 +392,9 @@ LABEL_C_OP(label_call, {
         DISPATCH();
     }
 
-    if (REDUCT_HANDLE_IS_NIL(valC))
+    if (REDUCT_HANDLE_IS_NONE(valC))
     {
-        REDUCT_ERROR_THROW(reduct, "cannot call nil");
+        REDUCT_ERROR_THROW(reduct, "cannot call none");
     }
 
     REDUCT_ERROR_THROW(reduct, "cannot call value of type %s", REDUCT_HANDLE_GET_TYPE_STRING(valC));
@@ -445,9 +445,9 @@ LABEL_C_OP(label_tailcall, {
         DISPATCH();
     }
 
-    if (REDUCT_HANDLE_IS_NIL(valC))
+    if (REDUCT_HANDLE_IS_NONE(valC))
     {
-        REDUCT_ERROR_THROW(reduct, "cannot call nil");
+        REDUCT_ERROR_THROW(reduct, "cannot call none");
     }
 
     REDUCT_ERROR_THROW(reduct, "cannot call value of type %s", REDUCT_HANDLE_GET_TYPE_STRING(valC));
@@ -544,9 +544,9 @@ LABEL_C_OP(label_fork, {
     DECODE_B();
     if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_CALLABLE(valC)))
     {
-        if (REDUCT_HANDLE_IS_NIL(valC))
+        if (REDUCT_HANDLE_IS_NONE(valC))
         {
-            REDUCT_ERROR_THROW(reduct, "cannot call nil");
+            REDUCT_ERROR_THROW(reduct, "cannot call none");
         }
 
         REDUCT_ERROR_THROW(reduct, "cannot call value of type %s", REDUCT_HANDLE_GET_TYPE_STRING(valC));
@@ -661,7 +661,7 @@ REDUCT_API reduct_handle_t reduct_eval_call(reduct_t* reduct, reduct_handle_t ca
         reduct_function_t* func = closure->function;
         if (func->instCount == 0)
         {
-            return REDUCT_HANDLE_NIL(reduct);
+            return REDUCT_HANDLE_NONE();
         }
 
         uint32_t arity = (func->flags & REDUCT_FUNCTION_FLAG_VARIADIC) ? func->arity : (uint32_t)argc;
@@ -707,9 +707,9 @@ REDUCT_API reduct_handle_t reduct_eval_call(reduct_t* reduct, reduct_handle_t ca
         return native->function(reduct, argc, argv);
     }
 
-    if (REDUCT_HANDLE_IS_NIL(callable))
+    if (REDUCT_HANDLE_IS_NONE(callable))
     {
-        REDUCT_ERROR_THROW(reduct, "cannot call nil");
+        REDUCT_ERROR_THROW(reduct, "cannot call none");
     }
 
     REDUCT_ERROR_THROW(reduct, "cannot call value of type %s", REDUCT_HANDLE_GET_TYPE_STRING(callable));

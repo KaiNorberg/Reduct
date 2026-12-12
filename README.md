@@ -35,6 +35,7 @@ Alternatively, you can build Reduct from source:
 
 ```bash
 git clone https://github.com/KaiNorberg/Reduct.git
+cd Reduct
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
@@ -79,18 +80,19 @@ Finally, restart Visual Studio Code.
 
 ## Introduction
 
-Within Reduct, every expression is a string, a number, or a list, where a string is a sequence of characters, a number is
+Within Reduct, every expression is made up of strings, numbers, or lists, where a string is a sequence of characters, a number is
 a double, and a list is a sequence of expressions enclosed in parentheses.
 
 For example:
 
 ```lisp
-("a1" b2 3.14 (4c 5678)) // A list of two strings, a number, and a list.
+("a1" "b2" 3.14 ("4c" 5678)) // A list of two strings, a number, and a list.
 ```
 
 The tree structure that this creates is referred to as an Abstract Syntax Tree (AST), and for some use cases, that will be enough.
 
-The evaluation of an AST is an optional part of the language.
+The evaluation of an AST is an optional part of the language. Evaluated values may also be the constants `true`,
+`false` and `none`, which are described in [Truthiness](#truthiness).
 
 ### Evaluation
 
@@ -112,7 +114,7 @@ so is a quoted literal such as `"hello"`; both are text, and a symbol is simply 
 
 ```lisp
 "This is a string"
-my-variable // Also a string
+(quote my-variable) // Also a string
 ```
 
 Quoting decides whether text is read literally or as the name of something, but it does not decide what a string is.
@@ -129,6 +131,8 @@ Numbers are written unquoted, for example `12345` is a number, while `"12345"` i
 ```
 
 There are no separate integers and floats, every number is a double.
+
+> There used to be a separate integer type however since Reduct uses NaN boxing, we can actually store a larger equivalent integer value in a double, up to 54 bits, while only having 48 bits available as the payload in a NaN boxed double.
 
 ### Callables
 
@@ -149,6 +153,8 @@ Note that a list will be considered to be a function call if the first element i
 For example:
 
 ```lisp
+(def func (lambda (a b) (lambda (c) (+ a b c))))
+
 (func 1 2) // Function call.
 (1 func 2) // Not a function call.
 ((func 1 2) 3) // Both the inner and outer lists are function calls.
@@ -162,7 +168,7 @@ We should now know enough to write a basic "Hello World" script.
 An obvious way to write "Hello World" in Reduct might look like:
 
 ```lisp
-(println! "Hello, World!")
+(println! (world!) "Hello, World!")
 ```
 
 However, since Reduct is all about reduction, it could be even simpler. We could simply write:
@@ -255,7 +261,7 @@ Included is an example of what that might look like:
 
 ("button"
     ("label" "Click me!")
-    ("on-click" (lambda () (println! "Button clicked!")))
+    ("on-click" (lambda () (println! (world!) "Button clicked!")))
     ("style" (
         ("color" (my-color))
         ("width" 100)
@@ -310,8 +316,8 @@ To write an infix expression, use curly braces.
 For example:
 
 ```lisp
-{1 + 2 * 3} // (1 + (2 * 3))
-{2 * (my-func1 1 2)} // (2 * (my-func 1 2))
+{1 + 2 * 3} // (+ 1 (* 2 3))
+{2 * (my-func 1 2)} // (* 2 (my-func 1 2))
 {not (my-func2 data) or {count > 10}} // (or (not (my-func2 data)) (> count 10))
 ```
 
@@ -369,18 +375,21 @@ This system can also be used to implement more complex logic, such as emulating 
 
 ## Truthiness
 
-A truthy item is any item that is not `nil`. The only falsy item is `nil` (an empty list).
+`false` and `none` are the only falsy values. Every other value is truthy, including the empty list `()`, the empty string `""` and the number `0`.
 
 For example:
 
 ```lisp
-(if () "truthy" "falsy") // Evaluates to "falsy"
+(if () "truthy" "falsy") // Evaluates to "truthy"
 (if 0 "truthy" "falsy") // Evaluates to "truthy"
 (if "" "truthy" "falsy") // Evaluates to "truthy"
 (if 1 "truthy" "falsy") // Evaluates to "truthy"
 (if false "truthy" "falsy") // Evaluates to "falsy"
+(if none "truthy" "falsy") // Evaluates to "falsy"
 (if true "truthy" "falsy") // Evaluates to "truthy"
 ```
+
+> The existence of both `false` and `none` is intended to alleviate uncertainty regarding the absence of an item. If we had only one value, such as `nil` to specify both false and absence, then if we attempted to retrieve a value that was storing `nil` it would be impossible to know if the value was absent or present and storing `nil`. As such, `none` should always be used to indicate absence and `false` to indicate "not true".
 
 ## Ordering
 
@@ -389,7 +398,7 @@ Reduct defines a total ordering for all possible items. This is used by comparis
 The ordering of types is defined as:
 
 ```plaintext
-number < string < list < native
+number < string < list < lambda < native < true < false < none
 ```
 
 The following rules apply:
@@ -398,6 +407,7 @@ The following rules apply:
 - **string:** Compared lexicographically by their ASCII characters, or by their length if one is a prefix of the other.
 - **list:** Compared item by item. A list is considered "less than" another if its first non-equal item is lesser than the other list's first non-equal item, or by their length if one is a prefix of the other.
 - **native:** Compared lexicographically by their name. A native without a name sorts after every named native, and is ordered by the function it calls.
+- **true, false, none:** Ordered `true < false < none` and after every other type.
 
 Lambdas are not data, sort between lists and natives, and compare by identity.
 
@@ -430,7 +440,7 @@ As an example, locals can be used to create a more traditional "function definit
 
 Reduct avoids side effects and can generally be considered a pure and "lazy" language. This means that any operation is assumed to have the same result given the same arguments and that a operation is not executed until its result is needed, if its result is never needed, it is never executed.
 
-For edge cases where some form of side effects are required, state threading is utilized where we explicitly pass some state as an argument to our functions, and return the new state. In practive, the "new state" might just some meaningless value, but the fact that we have to return it and pass it around forces us, and the compiler, to acknowledge the side effect.
+For edge cases where some form of side effects are required, state threading is utilized where we explicitly pass some state as an argument to our functions, and return the new state. In practice, the "new state" might just be some meaningless value, but the fact that we have to return it and pass it around forces us, and the compiler, to acknowledge the side effect.
 
 For example, to print a set of messages, we could write:
 
@@ -488,7 +498,7 @@ Will be simplified to:
 
 The merge, or any association list operation, can be folded away for any association list with constant keys, even if the values are not constant. This also applies to any "get-in" operation.
 
-Combined with the fact thet the `import` native is evaluated at compile time (the optimizer can optimize across module boundaries), using modules or libraries can ideally be zero-cost at runtime.
+Combined with the fact that the `import` native is evaluated at compile time (the optimizer can optimize across module boundaries), using modules or libraries can ideally be zero-cost at runtime.
 
 ### Automatic Parallelization
 
@@ -570,7 +580,7 @@ To create a C module, define a function named `reduct_module_init` that returns 
 
 #include <reduct/reduct.h>
 
-reduct_handle_t my_native(reduct_t* reduct, reduct_size_t argc, reduct_handle_t* argv)
+reduct_handle_t my_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     return REDUCT_HANDLE_FROM_NUMBER(52.0);
 }
@@ -586,7 +596,7 @@ reduct_handle_t reduct_module_init(reduct_t* reduct)
 To compile the module as a shared library:
 
 ```bash
-clang -shared -fPIC -o my_module.rdt.so my_module.c
+clang -shared -fPIC -I include -o my_module.rdt.so my_module.c
 ```
 
 Then, in Reduct:
@@ -631,7 +641,7 @@ int main(int argc, char **argv)
 
         reduct_handle_t result = reduct_eval_file(reduct, "my_file.rdt", REDUCT_OPTIMIZE_ALL);
 
-        reduct_stringify(reduct, &result, buffer, sizeof(buffer));
+        reduct_stringify(reduct, result, buffer, sizeof(buffer));
         printf("%s\n", buffer);
     }
 
@@ -652,10 +662,10 @@ Reduct allows for the registration of C functions as "natives" that can be calle
 To register a native function, use the `reduct_native_register` function:
 
 ```c
-reduct_handle_t my_native(reduct_t* reduct, reduct_size_t argc, reduct_handle_t* argv)
+reduct_handle_t my_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     // ...
-    return REDUCT_HANDLE_NIL(reduct);
+    return REDUCT_HANDLE_NONE();
 }
 
 // ...
@@ -914,13 +924,12 @@ symbol = character, { character } ;
 
 number = decimal_integer | hex_integer | octal_integer | binary_integer | float ;
 
-truthy = expression - nil ;
-falsy  = nil ;
+truthy = expression - { false | none } ;
+falsy  = false | none ;
 
-true = "1" ;
-false = nil ;
-
-nil = "(", { white_space }, ")" ;
+true = "true" ;
+false = "false" ;
+none = "none" ;
 
 zero = decimal_zero | hex_zero | octal_zero | binary_zero ;
 decimal_zero = [ sign ], "0", { [ "_" ], "0" }, [ ".", { [ "_" ], "0" } ], [ ( "e" | "E" ), [ sign ], digit, { [ "_" ], digit } ] ;
@@ -993,9 +1002,9 @@ The following constants are defined by default in the Reduct environment:
 
 | Constant | Value |
 |----------|-------|
-| `true`   | `1` |
-| `false`  | `nil` |
-| `nil`    | `()` |
+| `true`   | `true` |
+| `false`  | `false` |
+| `none`   | `none` |
 | `pi`     | `3.14159265358979323846` |
 | `e`      | `2.7182818284590452354` |
 
@@ -1056,7 +1065,7 @@ For example:
 
 (let ((x 10) (y 20))
     (+ x y)
-) // Would evaluate to "30"
+) // Would evaluate to 30
 ```
 
 **`(import <path: string> [compiler: string] [compiler-args: string]) -> <item>`**
@@ -1084,8 +1093,8 @@ For example:
 // my_file.rdt
 (def math (import "math.rdt"))
 
-((get-in math "add") 1 2) // Returns "3"
-(math.add 1 2) // Returns "3"
+((get-in math "add") 1 2) // Returns 3
+(math.add 1 2) // Returns 3
 ```
 
 ---
@@ -1094,11 +1103,11 @@ For example:
 
 **`(if <cond: item> <then: item> [else: item]) -> <item>`**
 
-Evaluates `<then>` if `<cond>` is truthy, otherwise evaluates `<else>` if provided, otherwise returns `nil`.
+Evaluates `<then>` if `<cond>` is truthy, otherwise evaluates `<else>` if provided, otherwise returns `none`.
 
 **`(cond ( <cond: item> <val: item> ) { ( <cond: item> <val: item> ) }) -> <item>`**
 
-Evaluates each condition in order, returning the value associated with the first truthy condition, or `nil` if none are truthy.
+Evaluates each condition in order, returning the value associated with the first truthy condition, or `none` if no condition is truthy.
 
 **`(match <target: item> ( <val: item> <res: item> ) { ( <val: item> <res: item> ) }  <default: item>) -> <item>`**
 
@@ -1106,11 +1115,11 @@ Evaluates the target, then compares it against each case value. Returns the resu
 
 **`(and <item> {item}) -> <item>`**
 
-Evaluates arguments left-to-right, returning the last truthy value, or the first falsy value if any are falsy. Will stop evaluating arguments as soon as one is falsy.
+Evaluates arguments left-to-right, returning the last truthy value, or the first falsy value if any are falsy. Will stop evaluating arguments as soon as one is falsy. With no arguments it returns `true`.
 
 **`(or <item> {item}) -> <item>`**
 
-Evaluates arguments left-to-right, returning the first truthy value, or the last falsy value if all are falsy. Will stop evaluating arguments as soon as one is truthy.
+Evaluates arguments left-to-right, returning the first truthy value, or the last falsy value if all are falsy. Will stop evaluating arguments as soon as one is truthy. With no arguments it returns `false`.
 
 **`(not <item>) -> <true|false>`**
 
@@ -1190,7 +1199,7 @@ Will stop evaluating arguments as soon as one is not equal.
 
 Returns `true` if any arguments are not equal, otherwise `false`.
 
-Will stop evaluating arguments as soon as one is equal.
+Will stop evaluating arguments as soon as any pair of arguments are not equal.
 
 **`(< <item> <item> {item}) -> <true|false>`**
 
@@ -1224,7 +1233,7 @@ Will stop evaluating arguments as soon as one is not greater than or equal to th
 
 **`(world!) -> <list>`**
 
-Returns an empty list representing the "world state". Intended to be utilized for state threading.
+Returns an empty list representing the "world state". Intended to be utilized for state threading. 
 
 #### Error Handling
 
@@ -1260,9 +1269,9 @@ Reduces `<list>` to a single value. The `<callable>` must accept two arguments: 
 
 Calls the callable with the items within the list as its arguments.
 
-**`(any? <list> [callable]) -> <true|false>`**
+**`(any? <list> [callable]) -> <item>`**
 
-Returns `true` if any item in the list satisfies the provided `callable` (or is truthy if no callable is provided), otherwise `false`.
+Returns the first item in the list that satisfies the provided `callable` (or is truthy if no callable is provided), or `none` if no item does. The result is the item itself, so it can be used directly as a condition and passed to `or` to supply a default.
 
 **`(all? <list> [callable]) -> <true|false>`**
 
@@ -1278,7 +1287,7 @@ If no `callable` is specified, then items are sorted in ascending order.
 
 **`(find <list> <callable>) -> <item>`**
 
-Returns the first item in the list for which the `<callable>` returns a truthy value. If no such item is found, returns `nil`.
+Returns the first item in the list for which the `<callable>` returns a truthy value. If no such item is found, returns `none`.
 
 ---
 
@@ -1294,7 +1303,7 @@ Returns the total number of items in the list and the number of characters in th
 
 Returns the n-th item of a list or the n-th character of a string as a new string. A negative index counts from the end of the sequence, so `-1` is the final item and `-2` the one before it.
 
-If the index is out of bounds, returns `[default]` or `nil`. An index that is still negative after counting from the end is out of bounds, so `(nth (list 1 2 3) -5)` returns `nil` rather than an error.
+If the index is out of bounds, returns `[default]` or `none`. An index that is still negative after counting from the end is out of bounds, so `(nth (list 1 2 3) -5)` returns `none` rather than an error.
 
 **`(range [start: number] <end: number> [step: number]) -> <list>`**
 
@@ -1318,11 +1327,11 @@ Returns a new list by appending all items to the end of the first argument.
 
 Returns a new list by prepending all items to the beginning of the first argument.
 
-**`(first <item>) -> <string>`**
+**`(first <item>) -> <item>`**
 
 Returns the first item of a list or the first character of a string as a new string.
 
-**`(last <item>) -> <string>`**
+**`(last <item>) -> <item>`**
 
 Returns the last item of a list or the last character of a string as a new string.
 
@@ -1358,7 +1367,7 @@ If the index is out of bounds and a `fill` value is provided, the list or string
 
 Returns the index of the first occurrence of the subitem in the item.
 
-If the subitem is not found, returns nil.
+If the subitem is not found, returns `none`.
 
 **`(reverse <item>) -> <item>`**
 
@@ -1386,13 +1395,13 @@ Returns a new list of sub-lists, where each sub-list contains <n> items from the
 
 **`(get-in <list> <path: list|string> [default: item]) -> <item>`**
 
-Returns the second item of the sub-list at the specified path within a nested association list. The path can be a string for a single level or a list for nested access. If the path is not found, returns `[default]` or `nil`.
+Returns the second item of the sub-list at the specified path within a nested association list. The path can be a string for a single level or a list for nested access. If the path is not found, returns `[default]` or `none`.
 
 Every key in the path must be a string, keys are compared by identity.
 
 ```lisp
-(def data (("a" 1) ("b" 2) ("c" ("d" 3))))
-(get-in data ("c" "d")) // Returns "3"
+(def data (("a" 1) ("b" 2) ("c" (("d" 3)))))
+(get-in data ("c" "d")) // Returns 3
 ```
 
 **`(assoc-in <list> <path: list|string> <value: item>) -> <list>`**
@@ -1495,9 +1504,17 @@ Returns `true` if all items are lists, otherwise `false`.
 
 Returns `true` if all items are empty lists `()` or empty strings `""`, otherwise `false`. Only lists and strings can be tested, any other type is an error.
 
-**`(nil? <item> {item}) -> <true|false>`**
+**`(true? <item> {item}) -> <true|false>`**
 
-Returns `true` if all items are `nil`, otherwise `false`.
+Returns `true` if all items are `true`, otherwise `false`.
+
+**`(false? <item> {item}) -> <true|false>`**
+
+Returns `true` if all items are `false`, otherwise `false`.
+
+**`(none? <item> {item}) -> <true|false>`**
+
+Returns `true` if all items are `none`, otherwise `false`.
 
 **`(exact== <item> <item> {item}) -> <true|false>`**
 
@@ -1509,7 +1526,7 @@ Will stop evaluating arguments as soon as one is not equal.
 
 Returns `true` if any arguments are not exactly equal using string comparison, otherwise `false`.
 
-Will stop evaluating arguments as soon as one is equal.
+Will stop evaluating arguments as soon as any pair of arguments are not equal.
 
 ---
 
@@ -1548,7 +1565,9 @@ other descriptor is created by `open!` and released by `close!`.
 
 Like every other effect, each function here takes the world value as its first argument and returns the next one, so the
 order the effects happen in is the order the state is threaded in. A function that reads returns what it read, and that
-is what the next step is given, which makes a chain read like a pipeline:
+is what the next step is given.
+
+For example:
 
 ```lisp
 (-> (world!)
@@ -1568,16 +1587,15 @@ Opens the file at the given path and returns a descriptor for it. The mode is on
 
 **`(close! <world: item> <descriptor>) -> <item>`**
 
-Closes a stream and releases its descriptor. The standard streams cannot be closed, and a failure to close, which can happen
-when buffered writes cannot be flushed to the file, is reported rather than ignored.
+Closes a stream and releases its descriptor.
 
-**`(read! <world: item> <descriptor> <count: number>) -> <string> | ()`**
+**`(read! <world: item> <descriptor> <count: number>) -> <string> | <none>`**
 
-Reads at most `<count>` bytes from a stream, returning `()` at the end of it.
+Reads at most `<count>` bytes from a stream and returns them as a string, or `none` at the end of the stream. 
 
-**`(read-line! <world: item> <descriptor>) -> <string> | ()`**
+**`(read-line! <world: item> <descriptor>) -> <string> | <none>`**
 
-Reads one line from a stream without its line ending, returning `()` at the end of it.
+Reads one line from a stream without its line ending, or returns `none` at the end of the stream.
 
 **`(read-lines! <world: item> <descriptor>) -> <list>`**
 
@@ -1597,8 +1615,7 @@ Writes the string and a newline to a stream and returns the provided state.
 
 **`(flush! <world: item> <descriptor>) -> <item>`**
 
-Flushes the buffered output of a stream, which is what makes a prompt appear before the read that follows it when the
-output is a pipe.
+Flushes the buffered output of a stream.
 
 **`(seek! <world: item> <descriptor> <offset: number>) -> <number>`**
 
@@ -1625,15 +1642,15 @@ Appends the string to the file at the given path, creating it if it is missing, 
 Writes the string to the file at the given path and returns it unchanged, so that a chain can write what it has just
 produced.
 
-**`(stat! <world: item> <path: string>) -> <list> | ()`**
+**`(stat! <world: item> <path: string>) -> <list> | <none>`**
 
 Returns an association list describing the path, with the keys `"type"`, one of `"file"`, `"directory"` or `"other"`,
-`"size"` and `"modified"`, or `()` if the path does not exist.
+`"size"` and `"modified"`, or `none` if the path does not exist.
 
-**`(read-dir! <world: item> <path: string>) -> <list> | ()`**
+**`(read-dir! <world: item> <path: string>) -> <list> | <none>`**
 
-Returns the names of the entries of a directory, sorted and without the current and parent directories, or `()` if the
-directory does not exist.
+Returns the names of the entries of a directory, sorted and without the current and parent directories. An existing
+directory with no entries gives the empty list `()`, while a directory that does not exist gives `none`.
 
 **`(remove! <world: item> <path: string>) -> <item>`**
 
@@ -1667,7 +1684,7 @@ state.
 **`(echo! <state: item> {item}) -> <state: item>`**
 
 Prints the string representation of every argument, the provided state included, followed by a newline, and returns the
-state, which makes it the step that prints what a chain has produced.
+state.
 
 **`(ord <string: string>) -> <number>`**
 
@@ -1808,6 +1825,6 @@ Returns the inverse hyperbolic tangent of the argument.
 
 Returns a random number between the given range.
 
-**`(seed! <val: number>) -> <nil>`**
+**`(seed! <val: number>) -> <none>`**
 
 Seeds the random number generator.

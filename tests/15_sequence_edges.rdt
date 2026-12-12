@@ -5,7 +5,7 @@
     (assert! (== (nth nums -1) 4) "nth should count a negative index from the end")
     (assert! (== (nth nums -5) 0) "nth should resolve the first item with a negative index")
     (assert! (== (nth "hello" -2) "l") "nth should count a negative index from the end of a string")
-    (assert! (== (nth nums -6) ()) "nth should return nil for a negative index past the start")
+    (assert! (none? (nth nums -6)) "nth should return none for a negative index past the start")
     (assert! (== (nth nums -6 "default") "default") "nth should return the default for a negative index past the start")
     (assert! (== (nth nums 99 "default") "default") "nth should return the default for an index past the end")
     (assert! (== (nth nums 4294967296 "default") "default") "nth should treat an unrepresentable index as out of bounds")
@@ -32,7 +32,7 @@
 
     (assert! (== (reduce nums 0 add) 10) "reduce should start from the initial accumulator")
     (assert! (== (reduce nums add) 10) "reduce should start from the first item without an initial value")
-    (assert! (== (reduce () add) ()) "reduce should return nil for an empty list without an initial value")
+    (assert! (none? (reduce () add)) "reduce should return none for an empty list without an initial value")
     (assert! (== (reduce () 100 add) 100) "reduce should return the initial accumulator for an empty list")
     (assert! (== (len (reduce (list () ()) (lambda (a b) (list a b)))) 2) "reduce should fold nil items instead of skipping them")
 

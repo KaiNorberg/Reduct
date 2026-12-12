@@ -363,6 +363,8 @@ REDUCT_API reduct_handle_t reduct_module_import(struct reduct* reduct, reduct_ha
     assert(reduct != NULL);
     char libPathBuf[REDUCT_PATH_MAX];
     char pathBuf[REDUCT_PATH_MAX];
+    char libNameBuf[REDUCT_PATH_MAX + 2];
+    const char* libPath;
     reduct_lib_t lib;
 
     const char* pathStr;
@@ -413,17 +415,17 @@ REDUCT_API reduct_handle_t reduct_module_import(struct reduct* reduct, reduct_ha
 
         const char* compilerArgsStr;
         size_t compilerArgsLen;
-        if (!REDUCT_HANDLE_IS_NIL(compilerArgs))
+        if (!REDUCT_HANDLE_IS_NONE(compilerArgs))
         {
             reduct_handle_string_data(reduct, compilerArgs, &compilerArgsStr, &compilerArgsLen);
         }
 
-        size_t bufferCapacity = compilerLen + (!REDUCT_HANDLE_IS_NIL(compilerArgs) ? compilerArgsLen : 0) +
+        size_t bufferCapacity = compilerLen + (!REDUCT_HANDLE_IS_NONE(compilerArgs) ? compilerArgsLen : 0) +
             strlen(pathBuf) + strlen(libPathBuf) + 64;
         REDUCT_SCRATCH_GET(reduct, buffer, char, bufferCapacity);
         snprintf(buffer, bufferCapacity, "%.*s %.*s %s -shared -fPIC -o %s", (int)compilerLen, compilerStr,
-            (!REDUCT_HANDLE_IS_NIL(compilerArgs) ? (int)compilerArgsLen : 0),
-            (!REDUCT_HANDLE_IS_NIL(compilerArgs) ? compilerArgsStr : ""), pathBuf, libPathBuf);
+            (!REDUCT_HANDLE_IS_NONE(compilerArgs) ? (int)compilerArgsLen : 0),
+            (!REDUCT_HANDLE_IS_NONE(compilerArgs) ? compilerArgsStr : ""), pathBuf, libPathBuf);
 
         int status = system(buffer);
         REDUCT_SCRATCH_PUT(reduct, buffer);
@@ -437,7 +439,24 @@ REDUCT_API reduct_handle_t reduct_module_import(struct reduct* reduct, reduct_ha
     if (strcmp(ext, "so") == 0 || strcmp(ext, "dll") == 0 || strcmp(ext, "dylib") == 0)
     {
 load_shared_lib:
-        lib = REDUCT_LIB_OPEN(pathString);
+        libPath = pathString;
+        if (strchr(pathString, '/') == NULL && strchr(pathString, '\\') == NULL)
+        {
+            struct stat libStat;
+            if (stat(pathString, &libStat) == 0)
+            {
+                size_t nameLen = strlen(pathString);
+                if (nameLen + 3 <= sizeof(libNameBuf))
+                {
+                    libNameBuf[0] = '.';
+                    libNameBuf[1] = '/';
+                    memcpy(libNameBuf + 2, pathString, nameLen + 1);
+                    libPath = libNameBuf;
+                }
+            }
+        }
+
+        lib = REDUCT_LIB_OPEN(libPath);
         if (lib == NULL)
         {
             REDUCT_ERROR_THROW(reduct, REDUCT_LIB_ERROR());

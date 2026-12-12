@@ -1,21 +1,23 @@
+(assert! (world!) (empty? (world!)) "world! should return an empty list as the world state")
+
 (-> (world!)
     (assert! (== (if true 10 20) 10) "if should return the 'then' branch when condition is truthy")
     (assert! (== (if false 10 20) 20) "if should return the 'else' branch when condition is falsy")
-    (assert! (== (if false 10) ()) "if should return an empty list '()' when condition is falsy and no 'else' is provided")
+    (assert! (none? (if false 10)) "if should return none when the condition is falsy and no 'else' is provided")
     (assert! (== (if "" "f" "t") "f") "if should treat empty string as truthy")
 
     (assert! (== (match 2 (1 "one") (2 "two") "else") "two") "match should return matching case result")
     (assert! (== (match "x" (1 "one") (2 "two") "default") "default") "match should return default when no match")
 
     (assert! (== (cond (false 1) (true 2) (true 3)) 2) "cond should return the value of the first truthy condition")
-    (assert! (== (cond (false 1) (nil 2)) ()) "cond should return '()' if no conditions are truthy")
+    (assert! (none? (cond (false 1) (false 2))) "cond should return none if no conditions are truthy")
 
     (assert! (== (++ 5) 6) "++ should increment value")
     (assert! (== (-- 10) 9) "-- should decrement value")
     (assert! (== (++ 1.5) 2.5) "++ should work on floats")
 
     (assert! (== (and 1 2 3) 3) "and should return the last truthy value")
-    (assert! (== (and 1 nil 3) nil) "and should return first falsy value")
+    (assert! (== (and 1 none 3) none) "and should return the first falsy value")
     (assert! (== (and 1 false (assert! false "and should short-circuit")) false) "and should return the first falsy value")
 
     (assert! (== (or false 2 3) 2) "or should return the first truthy value")
@@ -23,4 +25,13 @@
 
     (assert! (== (not false) true) "not false should be true")
     (assert! (== (not 1) false) "not 1 should be false")
+    (assert! (== (not none) true) "not none should be true")
+    (assert! (== (not ()) false) "not of an empty list should be false because it is truthy")
+
+    (assert! (== (and) true) "and with no arguments should be true")
+    (assert! (== (or) false) "or with no arguments should be false")
+
+    (assert! (== (if () "t" "f") "t") "if should treat the empty list as truthy")
+    (assert! (== (if 0 "t" "f") "t") "if should treat zero as truthy")
+    (assert! (== (if none "t" "f") "f") "if should treat none as falsy")
 )

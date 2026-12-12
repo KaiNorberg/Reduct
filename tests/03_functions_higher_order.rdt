@@ -47,6 +47,9 @@
     (assert! (any? (list false false true false) (lambda (x) x)) "any? should return true if at least one element satisfies the predicate")
     (assert! (not (any? (list false false false) (lambda (x) x))) "any? should return false if no elements satisfy the predicate")
     (assert! (not (any? () (lambda (x) x))) "any? on an empty list should return false")
+    (assert! (== (any? (list 1 2 3) (lambda (x) (> x 1))) 2) "any? should return the first item that satisfies the predicate")
+    (assert! (== (any? (list 3 4) (lambda (x) x)) 3) "any? should return the first truthy item")
+    (assert! (none? (any? (list 1 2) (lambda (x) (> x 5)))) "any? should return none when no item satisfies the predicate")
 
     (assert! (all? (list true true true) (lambda (x) x)) "all? should return true if all elements satisfy the predicate")
     (assert! (not (all? (list true false true) (lambda (x) x))) "all? should return false if any element fails the predicate")

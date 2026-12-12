@@ -133,7 +133,7 @@ static bool reduct_optimize_constant_folding(reduct_t* reduct, reduct_rvsdg_node
         reduct_rvsdg_origin_constant(reduct_rvsdg_node_input_source(node, i), &args[i]);
     }
 
-    reduct_handle_t result = REDUCT_HANDLE_NIL(reduct);
+    reduct_handle_t result = REDUCT_HANDLE_NONE();
     reduct_error_t error = REDUCT_ERROR();
     bool foldable = true;
 
@@ -518,7 +518,7 @@ static bool reduct_optimize_alist_resolve_path(reduct_t* reduct, reduct_handle_t
         if (pair == NULL)
         {
             *outMiss = true;
-            *outValue = REDUCT_HANDLE_NIL(reduct);
+            *outValue = REDUCT_HANDLE_NONE();
             return true;
         }
 
@@ -604,7 +604,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
         reduct_rvsdg_user_t* input = reduct_rvsdg_node_input(node, 1);
         if (input == NULL)
         {
-            return reduct_optimize_new_constant(reduct, node->region, REDUCT_HANDLE_NIL(reduct));
+            return reduct_optimize_new_constant(reduct, node->region, REDUCT_HANDLE_NONE());
         }
 
         for (reduct_rvsdg_user_t* current = input; current != NULL; current = current->next)
@@ -643,7 +643,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
 
         reduct_handle_t alist = reduct_optimize_alist_partial_from_node(reduct, alistNode);
 
-        reduct_handle_t defaultVal = REDUCT_HANDLE_NIL(reduct);
+        reduct_handle_t defaultVal = REDUCT_HANDLE_NONE();
         if (node->inputCount == 4)
         {
             reduct_rvsdg_node_t* defaultNode = reduct_rvsdg_node_input_node(node, 3);
@@ -655,7 +655,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
         }
 
         bool miss = false;
-        reduct_handle_t value = REDUCT_HANDLE_NIL(reduct);
+        reduct_handle_t value = REDUCT_HANDLE_NONE();
         if (!reduct_optimize_alist_resolve_path(reduct, alist, pathNode->constant, SIZE_MAX, &miss, &value))
         {
             return NULL;
@@ -688,7 +688,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
             REDUCT_HANDLE_IS_LIST(pathNode->constant) ? REDUCT_HANDLE_TO_LIST(pathNode->constant) : NULL;
         size_t parentDepth = (pathList != NULL) ? pathList->length - 1 : 0;
         bool miss = false;
-        reduct_handle_t parent = REDUCT_HANDLE_NIL(reduct);
+        reduct_handle_t parent = REDUCT_HANDLE_NONE();
         if (!reduct_optimize_alist_resolve_path(reduct, alist, pathNode->constant, parentDepth, &miss, &parent) ||
             (!miss && (!REDUCT_HANDLE_IS_LIST(parent) || REDUCT_HANDLE_IS_RVSDG_ORIGIN(parent))))
         {
@@ -721,7 +721,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
 
         size_t parentDepth = (pathList != NULL) ? pathList->length - 1 : 0;
         bool miss = false;
-        reduct_handle_t parent = REDUCT_HANDLE_NIL(reduct);
+        reduct_handle_t parent = REDUCT_HANDLE_NONE();
         if (!reduct_optimize_alist_resolve_path(reduct, alist, pathNode->constant, parentDepth, &miss, &parent) ||
             (!miss && (!REDUCT_HANDLE_IS_LIST(parent) || REDUCT_HANDLE_IS_RVSDG_ORIGIN(parent))))
         {
@@ -750,7 +750,7 @@ static reduct_rvsdg_origin_t* reduct_optimize_algebraic_simplification_call_inne
         reduct_handle_t alist = reduct_optimize_alist_partial_from_node(reduct, alistNode);
 
         bool miss = false;
-        reduct_handle_t current = REDUCT_HANDLE_NIL(reduct);
+        reduct_handle_t current = REDUCT_HANDLE_NONE();
         if (!reduct_optimize_alist_resolve_path(reduct, alist, pathNode->constant, SIZE_MAX, &miss, &current) ||
             (!miss && REDUCT_HANDLE_IS_RVSDG_ORIGIN(current)))
         {
@@ -977,7 +977,7 @@ static bool reduct_optimize_algebraic_simplification(reduct_t* reduct, reduct_rv
     {
         if (left != NULL && left == right)
         {
-            replacement = reduct_optimize_new_constant(reduct, node->region, REDUCT_HANDLE_FALSE(reduct));
+            replacement = reduct_optimize_new_constant(reduct, node->region, REDUCT_HANDLE_FALSE());
         }
     }
     break;

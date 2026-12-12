@@ -354,7 +354,7 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
     break;
     case REDUCT_SCHEMA_TYPE_STRING:
     {
-        if (REDUCT_HANDLE_IS_NIL(valueHandle))
+        if (REDUCT_HANDLE_IS_NONE(valueHandle))
         {
             *(reduct_string_t**)target = NULL;
             break;
@@ -373,7 +373,7 @@ static bool reduct_schema_apply_primitive(struct reduct* reduct, reduct_schema_t
     break;
     case REDUCT_SCHEMA_TYPE_LIST:
     {
-        if (REDUCT_HANDLE_IS_NIL(valueHandle))
+        if (REDUCT_HANDLE_IS_NONE(valueHandle))
         {
             *(reduct_list_t**)target = NULL;
             break;
@@ -443,7 +443,7 @@ static reduct_handle_t reduct_schema_serialize_primitive(reduct_t* reduct, reduc
     }
     break;
     case REDUCT_SCHEMA_TYPE_BOOL:
-        return REDUCT_HANDLE_FROM_BOOL(reduct, *(bool*)val);
+        return REDUCT_HANDLE_FROM_BOOL(*(bool*)val);
         break;
     case REDUCT_SCHEMA_TYPE_CSTR:
     {
@@ -458,19 +458,19 @@ static reduct_handle_t reduct_schema_serialize_primitive(reduct_t* reduct, reduc
     case REDUCT_SCHEMA_TYPE_STRING:
     {
         reduct_string_t* string = *(reduct_string_t**)val;
-        return string != NULL ? REDUCT_HANDLE_FROM_STRING(string) : REDUCT_HANDLE_NIL(reduct);
+        return string != NULL ? REDUCT_HANDLE_FROM_STRING(string) : REDUCT_HANDLE_NONE();
     }
     break;
     case REDUCT_SCHEMA_TYPE_LIST:
     {
         reduct_list_t* list = *(reduct_list_t**)val;
-        return list != NULL ? REDUCT_HANDLE_FROM_LIST(list) : REDUCT_HANDLE_NIL(reduct);
+        return list != NULL ? REDUCT_HANDLE_FROM_LIST(list) : REDUCT_HANDLE_NONE();
     }
     break;
     default:
         break;
     }
-    return REDUCT_HANDLE_NIL(reduct);
+    return REDUCT_HANDLE_NONE();
 }
 
 REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id, reduct_handle_t listHandle,

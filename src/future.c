@@ -17,7 +17,7 @@ static void reduct_future_worker(reduct_t* reduct, void* arg)
     }
     else
     {
-        future->result = REDUCT_HANDLE_NIL(reduct);
+        future->result = REDUCT_HANDLE_NONE();
         future->error = malloc(sizeof(reduct_error_t));
         if (future->error != NULL)
         {

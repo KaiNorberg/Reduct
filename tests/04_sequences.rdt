@@ -80,7 +80,7 @@
     (assert! (== (repeat (1) 2) ((1) (1))) "repeat should duplicate a list n times")
 
     (assert! (== (find nums (lambda (x) (> x 3))) 4) "find should return the first item that satisfies the predicate")
-    (assert! (== (find nums (lambda (x) (> x 10))) nil) "find should return nil if no item satisfies the predicate")
+    (assert! (none? (find nums (lambda (x) (> x 10)))) "find should return none if no item satisfies the predicate")
 
     (assert! (== (get-in data ("c" "d")) 3) "get-in should retrieve a value from a nested association list using path")
     (assert! (== (get-in data "a") 1) "get-in should work with a single string path")

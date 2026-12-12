@@ -28,7 +28,7 @@ typedef struct reduct_builder
     reduct_builder_scope_t* scope;
     reduct_string_t* eString;
     reduct_string_t* piString;
-    reduct_string_t* nilString;
+    reduct_string_t* noneString;
     reduct_string_t* trueString;
     reduct_string_t* falseString;
 } reduct_builder_t;
@@ -446,8 +446,8 @@ static reduct_rvsdg_origin_t* reduct_build_import(reduct_builder_t* builder, red
         "import: expected 1, 2, or 3 arguments, got %zu", (size_t)list->length - 1);
 
     reduct_handle_t path = list->handles[1];
-    reduct_handle_t compiler = (list->length >= 3) ? list->handles[2] : REDUCT_HANDLE_NIL(builder->reduct);
-    reduct_handle_t compilerArgs = (list->length == 4) ? list->handles[3] : REDUCT_HANDLE_NIL(builder->reduct);
+    reduct_handle_t compiler = (list->length >= 3) ? list->handles[2] : REDUCT_HANDLE_NONE();
+    reduct_handle_t compilerArgs = (list->length == 4) ? list->handles[3] : REDUCT_HANDLE_NONE();
     reduct_handle_t ast = reduct_module_import(builder->reduct, path, compiler, compilerArgs);
 
     return reduct_build_generic_block(builder, ast, 0);
@@ -463,7 +463,7 @@ static reduct_rvsdg_origin_t* reduct_build_if(reduct_builder_t* builder, reduct_
 
     reduct_handle_t cond = list->handles[1];
     reduct_handle_t then = list->handles[2];
-    reduct_handle_t els = (list->length == 4) ? list->handles[3] : REDUCT_HANDLE_NIL(builder->reduct);
+    reduct_handle_t els = (list->length == 4) ? list->handles[3] : REDUCT_HANDLE_NONE();
 
     reduct_rvsdg_origin_t* condOrigin = reduct_build_handle(builder, cond);
     reduct_rvsdg_node_t* gamma = reduct_build_gamma(builder, condOrigin);
@@ -513,7 +513,7 @@ static reduct_rvsdg_origin_t* reduct_build_not(reduct_builder_t* builder, reduct
     reduct_rvsdg_edge_connect(builder->reduct, reduct_build_constant_in(builder, falsyRegion, REDUCT_HANDLE_TRUE()),
         falsyRegion->result);
     reduct_rvsdg_edge_connect(builder->reduct,
-        reduct_build_constant_in(builder, truthyRegion, REDUCT_HANDLE_FALSE(builder->reduct)), truthyRegion->result);
+        reduct_build_constant_in(builder, truthyRegion, REDUCT_HANDLE_FALSE()), truthyRegion->result);
 
     return gamma->output;
 }
@@ -574,7 +574,7 @@ static reduct_rvsdg_origin_t* reduct_build_and(reduct_builder_t* builder, reduct
 {
     if (list->length == 1)
     {
-        return reduct_build_constant(builder, REDUCT_HANDLE_FALSE(builder->reduct));
+        return reduct_build_constant(builder, REDUCT_HANDLE_TRUE());
     }
     return reduct_build_generic_and_or(builder, list, 1, false);
 }
@@ -583,7 +583,7 @@ static reduct_rvsdg_origin_t* reduct_build_or(reduct_builder_t* builder, reduct_
 {
     if (list->length == 1)
     {
-        return reduct_build_constant(builder, REDUCT_HANDLE_FALSE(builder->reduct));
+        return reduct_build_constant(builder, REDUCT_HANDLE_FALSE());
     }
     return reduct_build_generic_and_or(builder, list, 1, true);
 }
@@ -626,7 +626,7 @@ static reduct_rvsdg_origin_t* reduct_build_comparison_internal(reduct_builder_t*
     reduct_rvsdg_region_t* truthyRegion = reduct_rvsdg_node_gamma_region(gamma, true);
 
     reduct_rvsdg_edge_connect(builder->reduct,
-        reduct_build_constant_in(builder, falsyRegion, REDUCT_HANDLE_FALSE(builder->reduct)), falsyRegion->result);
+        reduct_build_constant_in(builder, falsyRegion, REDUCT_HANDLE_FALSE()), falsyRegion->result);
 
     {
         reduct_builder_scope_t scope;
@@ -652,7 +652,7 @@ static reduct_rvsdg_origin_t* reduct_build_cond_internal(reduct_builder_t* build
 {
     if (index == list->length)
     {
-        return reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
+        return reduct_build_constant(builder, REDUCT_HANDLE_NONE());
     }
 
     reduct_list_t* pair = reduct_build_get_pair(builder, list->handles[index], "cond");
@@ -755,9 +755,10 @@ static reduct_rvsdg_origin_t* reduct_build_match(reduct_builder_t* builder, redu
 #define REDUCT_BUILD_NATIVE_LOGIC(_name, _shortCircuitTruth) \
     static reduct_handle_t reduct_build_##_name##_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv) \
     { \
+        REDUCT_UNUSED(reduct); \
         if (argc == 0) \
         { \
-            return REDUCT_HANDLE_FALSE(reduct); \
+            return REDUCT_HANDLE_FROM_BOOL(!(_shortCircuitTruth)); \
         } \
         reduct_handle_t res = argv[0]; \
         for (size_t i = 0; i < argc; i++) \
@@ -794,7 +795,7 @@ static reduct_rvsdg_origin_t* reduct_build_match(reduct_builder_t* builder, redu
         { \
             if (!(reduct_handle_compare(reduct, argv[i], argv[i + 1]) _op 0)) \
             { \
-                return REDUCT_HANDLE_FALSE(reduct); \
+                return REDUCT_HANDLE_FALSE(); \
             } \
         } \
         return REDUCT_HANDLE_TRUE(); \
@@ -897,7 +898,7 @@ static reduct_handle_t reduct_build_shr_native(reduct_t* reduct, size_t argc, re
 static reduct_handle_t reduct_build_not_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
 {
     REDUCT_ERROR_ASSERT(reduct, argc == 1, "not: expected 1 argument(s), got %zu", (size_t)argc);
-    return REDUCT_HANDLE_FROM_BOOL(reduct, !REDUCT_HANDLE_IS_TRUTHY(argv[0]));
+    return REDUCT_HANDLE_FROM_BOOL(!REDUCT_HANDLE_IS_TRUTHY(argv[0]));
 }
 
 #define REDUCT_BUILD_INTRINSIC_VARIADIC(_name, _opcode) \
@@ -977,7 +978,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_string(reduct_builder
     }
 
     reduct_native_resolution_t resolution = reduct_native_resolve(builder->reduct, string);
-    if (!REDUCT_HANDLE_IS_NONE(resolution.native))
+    if (!REDUCT_HANDLE_IS_UNSET(resolution.native))
     {
         return reduct_build_constant(builder, resolution.native);
     }
@@ -1004,17 +1005,17 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_string(reduct_builder
     {
         return reduct_build_constant(builder, REDUCT_HANDLE_PI());
     }
-    if (string == builder->nilString)
-    {
-        return reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
-    }
     if (string == builder->trueString)
     {
         return reduct_build_constant(builder, REDUCT_HANDLE_TRUE());
     }
     if (string == builder->falseString)
     {
-        return reduct_build_constant(builder, REDUCT_HANDLE_FALSE(builder->reduct));
+        return reduct_build_constant(builder, REDUCT_HANDLE_FALSE());
+    }
+    if (string == builder->noneString)
+    {
+        return reduct_build_constant(builder, REDUCT_HANDLE_NONE());
     }
 
     REDUCT_BUILD_ERROR(builder, handle, "unknown symbol '%.*s'", (int)string->length, string->chars);
@@ -1022,7 +1023,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_string(reduct_builder
 
 static inline bool reduct_builder_is_data(reduct_builder_t* builder, reduct_handle_t handle)
 {
-    if (REDUCT_HANDLE_IS_NUMBER(handle))
+    if (REDUCT_HANDLE_IS_CONSTANT(handle))
     {
         return true;
     }
@@ -1056,7 +1057,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_list(reduct_builder_t
 
     if (list->length == 0)
     {
-        return reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
+        return reduct_build_constant(builder, REDUCT_HANDLE_CREATE_LIST(builder->reduct, 0));
     }
 
     reduct_handle_t head = list->handles[0];
@@ -1073,7 +1074,7 @@ static inline reduct_rvsdg_origin_t* reduct_build_dispatch_list(reduct_builder_t
             return resolution.intrinsic(builder, list);
         }
 
-        if (!REDUCT_HANDLE_IS_NONE(resolution.native))
+        if (!REDUCT_HANDLE_IS_UNSET(resolution.native))
         {
             return reduct_build_call(builder, reduct_build_constant(builder, resolution.native), list, 1);
         }
@@ -1098,7 +1099,7 @@ static reduct_rvsdg_origin_t* reduct_build_handle(reduct_builder_t* builder, red
     }
 
     reduct_rvsdg_origin_t* out;
-    if (REDUCT_HANDLE_IS_NUMBER(handle))
+    if (REDUCT_HANDLE_IS_CONSTANT(handle))
     {
         out = reduct_build_constant(builder, handle);
     }
@@ -1176,7 +1177,7 @@ static reduct_rvsdg_origin_t* reduct_build_generic_block(reduct_builder_t* build
 
     if (last == NULL)
     {
-        last = reduct_build_constant(builder, REDUCT_HANDLE_NIL(builder->reduct));
+        last = reduct_build_constant(builder, REDUCT_HANDLE_NONE());
     }
 
     return last;
@@ -1194,7 +1195,7 @@ REDUCT_API reduct_handle_t reduct_build(reduct_t* reduct, reduct_handle_t ast)
         .lastItem = REDUCT_HANDLE_TO_ITEM(ast),
         .eString = reduct_string_lookup(reduct, "e", 1, REDUCT_STRING_LOOKUP_NONE),
         .piString = reduct_string_lookup(reduct, "pi", 2, REDUCT_STRING_LOOKUP_NONE),
-        .nilString = reduct_string_lookup(reduct, "nil", 3, REDUCT_STRING_LOOKUP_NONE),
+        .noneString = reduct_string_lookup(reduct, "none", 4, REDUCT_STRING_LOOKUP_NONE),
         .trueString = reduct_string_lookup(reduct, "true", 4, REDUCT_STRING_LOOKUP_NONE),
         .falseString = reduct_string_lookup(reduct, "false", 5, REDUCT_STRING_LOOKUP_NONE),
     };

@@ -69,7 +69,7 @@ static void reduct_parse_whitespace(reduct_parse_ctx_t* ctx)
 
 static reduct_handle_t reduct_parse_dot_finalize(reduct_parse_ctx_t* ctx, reduct_handle_t target, reduct_list_t* path)
 {
-    if (REDUCT_HANDLE_IS_NIL(target))
+    if (REDUCT_HANDLE_IS_NONE(target))
     {
         reduct_item_t* pathItem = REDUCT_LIST_TO_ITEM(path);
         REDUCT_PARSE_ERROR(ctx, ctx->module->buffer + pathItem->site.offset, "dot notation: missing target");
@@ -93,7 +93,7 @@ static reduct_handle_t reduct_parse_dot_chain(reduct_parse_ctx_t* ctx, reduct_ha
     pathHandles[0] = REDUCT_HANDLE_CREATE_SYMBOL(ctx->reduct, "list");
     size_t pathCount = 1;
 
-    reduct_handle_t target = REDUCT_HANDLE_NIL(ctx->reduct);
+    reduct_handle_t target = REDUCT_HANDLE_NONE();
 
     bool isFirst = true;
     reduct_handle_t current = head;
@@ -356,7 +356,7 @@ static reduct_handle_t reduct_parse_infix_transform_recursive(reduct_parse_ctx_t
 {
     if (*pos >= list->length)
     {
-        return REDUCT_HANDLE_NIL(ctx->reduct);
+        return REDUCT_HANDLE_NONE();
     }
 
     reduct_handle_t first = list->handles[*pos];
@@ -609,7 +609,7 @@ static inline reduct_handle_t reduct_parse_input(reduct_t* reduct, reduct_module
 
     if (list->length == 0)
     {
-        return REDUCT_HANDLE_NIL(reduct);
+        return REDUCT_HANDLE_CREATE_LIST(reduct, 0);
     }
 
     reduct_list_t* wrapper = reduct_list_new(reduct, list->length + 1);
