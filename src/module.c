@@ -422,10 +422,39 @@ REDUCT_API reduct_handle_t reduct_module_import(struct reduct* reduct, reduct_ha
 
         size_t bufferCapacity = compilerLen + (!REDUCT_HANDLE_IS_NONE(compilerArgs) ? compilerArgsLen : 0) +
             strlen(pathBuf) + strlen(libPathBuf) + 64;
+#if defined(_WIN32)
+        bufferCapacity += 2 * REDUCT_PATH_MAX;
+#endif
         REDUCT_SCRATCH_GET(reduct, buffer, char, bufferCapacity);
-        snprintf(buffer, bufferCapacity, "%.*s %.*s %s -shared -fPIC -o %s", (int)compilerLen, compilerStr,
-            (!REDUCT_HANDLE_IS_NONE(compilerArgs) ? (int)compilerArgsLen : 0),
-            (!REDUCT_HANDLE_IS_NONE(compilerArgs) ? compilerArgsStr : ""), pathBuf, libPathBuf);
+#if defined(_WIN32)
+        const char* picFlag = "";
+#else
+        const char* picFlag = "-fPIC ";
+#endif
+
+        const int written = snprintf(buffer, bufferCapacity, "%.*s %.*s %s -shared %s-o %s", (int)compilerLen,
+            compilerStr, (!REDUCT_HANDLE_IS_NONE(compilerArgs) ? (int)compilerArgsLen : 0),
+            (!REDUCT_HANDLE_IS_NONE(compilerArgs) ? compilerArgsStr : ""), pathBuf, picFlag, libPathBuf);
+
+#if defined(_WIN32)
+        if (written > 0 && (size_t)written < bufferCapacity)
+        {
+            char executablePath[REDUCT_PATH_MAX];
+            const DWORD executableLength = GetModuleFileNameA(NULL, executablePath, REDUCT_PATH_MAX);
+            char* executableName = executableLength > 0 && executableLength < REDUCT_PATH_MAX
+                ? strrchr(executablePath, '\\')
+                : NULL;
+
+            if (executableName != NULL)
+            {
+                *executableName = '\0';
+                snprintf(buffer + written, bufferCapacity - (size_t)written, " -L\"%s\" -L\"%s/../lib\" -lreduct",
+                    executablePath, executablePath);
+            }
+        }
+#else
+        (void)written;
+#endif
 
         int status = system(buffer);
         REDUCT_SCRATCH_PUT(reduct, buffer);
