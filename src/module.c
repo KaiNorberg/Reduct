@@ -495,7 +495,7 @@ load_shared_lib:
         if (init == NULL)
         {
             REDUCT_LIB_CLOSE(lib);
-            REDUCT_ERROR_THROW(reduct, "could not find %s in %s", REDUCT_MODULE_ENTRY, pathString);
+            REDUCT_ERROR_THROW(reduct, "could not find %s in %s (missing REDUCT_MODULE_EXPORT?)", REDUCT_MODULE_ENTRY, pathString);
         }
 
         reduct_module_t* module = reduct_module_new_raw(reduct, pathString);

@@ -23,6 +23,17 @@
  */
 typedef reduct_handle_t (*reduct_module_init_fn)(struct reduct* reduct);
 
+/**
+ * @brief Marks a module entry point as exported.
+ */
+#if defined(_WIN32) || defined(__CYGWIN__)
+#define REDUCT_MODULE_EXPORT __declspec(dllexport)
+#elif __GNUC__ >= 4
+#define REDUCT_MODULE_EXPORT __attribute__((visibility("default")))
+#else
+#define REDUCT_MODULE_EXPORT
+#endif
+
 #define REDUCT_MODULE_ENTRY "reduct_module_init" ///< The name of the entry symbol for a Reduct module.
 
 #define REDUCT_MODULE_PATHS_INITIAL 4 ///< Initial size of the module path array.

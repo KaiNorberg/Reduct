@@ -573,7 +573,8 @@ In cases where the same function is called with different arguments depending on
 
 Reduct supports C modules, which are shared libraries or `.c` files that can be loaded at runtime using the `import` native.
 
-To create a C module, define a function named `reduct_module_init` that returns an association list of the module's exports.
+To create a C module, define a function named `reduct_module_init` that returns an association list of the module's
+exports. It has to be marked with `REDUCT_MODULE_EXPORT`, since symbols are not exported by default on all platforms.
 
 ```c
 // my_module.c
@@ -585,7 +586,7 @@ reduct_handle_t my_native(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
     return REDUCT_HANDLE_FROM_NUMBER(52.0);
 }
 
-reduct_handle_t reduct_module_init(reduct_t* reduct)
+REDUCT_MODULE_EXPORT reduct_handle_t reduct_module_init(reduct_t* reduct)
 {
     return REDUCT_HANDLE_CREATE_ALIST(reduct, 1,
         "my-native", REDUCT_HANDLE_CREATE_NATIVE(reduct, my_native)

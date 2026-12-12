@@ -18,7 +18,7 @@ static reduct_handle_t reduct_test_second(reduct_t* reduct, size_t argc, reduct_
     return REDUCT_HANDLE_FROM_NUMBER(2);
 }
 
-reduct_handle_t reduct_module_init(reduct_t* reduct)
+REDUCT_MODULE_EXPORT reduct_handle_t reduct_module_init(reduct_t* reduct)
 {
     return REDUCT_HANDLE_CREATE_ALIST(reduct, 2, "first", REDUCT_HANDLE_CREATE_NATIVE(reduct, reduct_test_first), "second",
         REDUCT_HANDLE_CREATE_NATIVE(reduct, reduct_test_second));
