@@ -256,18 +256,6 @@ REDUCT_API void reduct_item_deinit(reduct_t* reduct, reduct_item_t* item)
 #endif
 }
 
-REDUCT_API void reduct_item_free(reduct_t* reduct, reduct_item_t* item)
-{
-    assert(reduct != NULL);
-    assert(item != NULL);
-
-    reduct_item_deinit(reduct, item);
-
-    reduct->item.freeCount++;
-    item->free = reduct->item.freeList;
-    reduct->item.freeList = item;
-}
-
 REDUCT_API const char* reduct_item_type_str(reduct_item_t* item)
 {
     if (item == NULL)

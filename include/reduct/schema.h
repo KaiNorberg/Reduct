@@ -32,8 +32,7 @@ typedef struct reduct_string reduct_string_t;
  * Application is lenient by default such that unknown keys, malformed entries, and invalid values are skipped
  * non-destructively.
  *
- * Schemas are append-only. Once registered, a schema is never modified or freed before VM teardown, to allow
- * `reduct_schema_apply()` to run without holding any locks.
+ * Schemas are append-only. Once registered, a schema is never modified or freed before VM teardown.
  *
  * @{
  */
@@ -222,8 +221,8 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
  * @param _struct The C structure type.
  * @param _key The key string.
  * @param _member The array member name.
- * @param _type The `reduct_schema_type_t` of the field, only the suffix is required, `REDUCT_SCHEMA_TYPE_` is added
- * automatically.
+ * @param _subtype The `reduct_schema_type_t` of the elements, only the suffix is required, `REDUCT_SCHEMA_TYPE_` is
+ * added automatically.
  */
 #define REDUCT_SCHEMA_FIELD_ARRAY(_struct, _key, _member, _subtype) \
     (reduct_schema_t) \

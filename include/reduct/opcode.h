@@ -84,8 +84,10 @@ typedef enum
     REDUCT_OPCODE_JGT,        ///< (B, C) Skip the next instruction if R(B) > R/K(C), else continue.
     REDUCT_OPCODE_JGE,        ///< (B, C) Skip the next instruction if R(B) >= R/K(C), else continue.
     REDUCT_OPCODE_FORK, ///< (A, B, C) Spawn a thread for R/K(C) with B args starting at R(A). Task handle stored in
-                        ///< R(A).
-    REDUCT_OPCODE_JOIN, ///< (A, C) Wait for task handle in R(C) to complete, result stored in R(A).
+                        /// R(A). With parallelism disabled the call runs synchronously and R(A) receives its
+                        /// result.
+    REDUCT_OPCODE_JOIN, ///< (A, C) Wait for task handle in R(C) to complete, result stored in R(A). With parallelism
+                        /// disabled this is a move, and a value that is not a future is copied through unchanged.
     REDUCT_OPCODE_MOV_CONST = REDUCT_OPCODE_MOV | REDUCT_OPCODE_MODE_CONST,
     REDUCT_OPCODE_CALL_CONST = REDUCT_OPCODE_CALL | REDUCT_OPCODE_MODE_CONST,
     REDUCT_OPCODE_RET_CONST = REDUCT_OPCODE_RET | REDUCT_OPCODE_MODE_CONST,
@@ -345,7 +347,7 @@ REDUCT_API extern const reduct_opcode_info_t reductOpcodeTable[128];
         (REDUCT_OPCODE_FLAG_READ_A | REDUCT_OPCODE_FLAG_READ_B | REDUCT_OPCODE_FLAG_READ_C))
 
 /**
- * @brief Check if an opcode is a unary operation (reads C only).
+ * @brief Check if an opcode reads only the C operand.
  *
  * @param _op The opcode.
  */

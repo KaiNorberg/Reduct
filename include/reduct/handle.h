@@ -16,21 +16,21 @@ struct reduct;
  * @brief Handle management.
  * @defgroup handle Handle
  *
- * A handle is a lightweight reference to a Reduct item, with the ability to cache a numeric value or reference
- * an item using Tagged Pointers (NaN Boxing).
+ * A handle is a lightweight, copyable 64-bit value that either references a Reduct item, holds one of the three
+ * constants, or stores a number directly, using Tagged Pointers (NaN Boxing).
  *
  * ## 64-bit Handle Bit Layout
  *
- * The top 16 bits are used as a type tag. The remaining 48 bits represent the payload
- * (either a 48-bit pointer or a shifted IEEE 754 double).
+ * The top 16 bits act as a type tag. Item handles store a pointer in the low 48 bits with a zero tag, and the three
+ * constants have fixed tags of their own. Numbers are not boxed at all.
  *
- * | Tag (16 bits)   | Payload (48 bits)                 |
- * |-----------------|-----------------------------------|
- * | `0x0000`        | Item Pointer (`reduct_item_t*`)   |
- * | `0x0001`        | `true` (constant)                 |
- * | `0x0002`        | `false` (constant)                |
- * | `0x0003`        | `none` (constant)                 |
- * | `0x0007...FFFF` | Number (Shifted IEEE 754 double)  |
+ * | Tag (16 bits)   | Meaning                                              |
+ * |-----------------|------------------------------------------------------|
+ * | `0x0000`        | Item pointer (`reduct_item_t*`) in the low 48 bits   |
+ * | `0x0001`        | `true` (constant)                                    |
+ * | `0x0002`        | `false` (constant)                                   |
+ * | `0x0003`        | `none` (constant)                                    |
+ * | `0x0007...FFFF` | Number (Shifted IEEE 754 double)                     |
  *
  * @see [Wikipedia Tagged pointer](https://en.wikipedia.org/wiki/Tagged_pointer)
  *
@@ -219,7 +219,7 @@ typedef enum
 /**
  * @brief Check if a handle is a number.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is a number, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_NUMBER(_handle) (((_handle)._value) >= REDUCT_HANDLE_OFFSET_NUMBER)
@@ -227,8 +227,9 @@ typedef enum
 /**
  * @brief Get the high-level type of a handle.
  *
- * @param handle Pointer to the handle.
- * @return The type of the handle.
+ * @param handle The handle.
+ * @return The type of the handle. Handles that reference an RVSDG region, user or origin report
+ * `REDUCT_HANDLE_TYPE_UNKNOWN`, as do handles that are not valid at all.
  */
 REDUCT_API reduct_handle_type_t reduct_handle_get_type(reduct_handle_t handle);
 
@@ -243,7 +244,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Get the string representation of the type of the item referenced by the handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The string representation of the item type.
  */
 #define REDUCT_HANDLE_GET_TYPE_STRING(_handle) (reduct_handle_type_string(reduct_handle_get_type(_handle)))
@@ -251,7 +252,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is empty (an empty list or an empty string).
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  */
 #define REDUCT_HANDLE_IS_EMPTY(_handle) \
     ((REDUCT_HANDLE_IS_LIST(_handle) && REDUCT_HANDLE_TO_LIST(_handle)->length == 0) || \
@@ -260,7 +261,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is an item.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is an item, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_ITEM(_handle) \
@@ -269,7 +270,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is a string.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is a string, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_STRING(_handle) \
@@ -278,7 +279,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is a list.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is a list, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_LIST(_handle) \
@@ -287,7 +288,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is a function.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is a function, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_FUNCTION(_handle) \
@@ -296,7 +297,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is a closure.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is a closure, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_CLOSURE(_handle) \
@@ -305,7 +306,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is an IR node.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is an IR node, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_RVSDG_NODE(_handle) \
@@ -314,7 +315,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is an IR edge.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is an IR edge, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_RVSDG_EDGE(_handle) \
@@ -323,7 +324,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is an IR origin.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is an IR origin, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_RVSDG_ORIGIN(_handle) \
@@ -332,7 +333,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is an IR user.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is an IR user, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_RVSDG_USER(_handle) \
@@ -341,7 +342,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is a future.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  */
 #define REDUCT_HANDLE_IS_FUTURE(_handle) \
     (REDUCT_HANDLE_IS_ITEM(_handle) && REDUCT_HANDLE_TO_ITEM(_handle)->type == REDUCT_ITEM_TYPE_FUTURE)
@@ -349,7 +350,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is a lambda.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is a lambda, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_LAMBDA(_handle) (REDUCT_HANDLE_IS_FUNCTION(_handle) || REDUCT_HANDLE_IS_CLOSURE(_handle))
@@ -357,7 +358,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is a native function.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is a native function, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_NATIVE(_handle) \
@@ -366,7 +367,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Check if a handle is callable.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is callable, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_CALLABLE(_handle) (REDUCT_HANDLE_IS_LAMBDA(_handle) || REDUCT_HANDLE_IS_NATIVE(_handle))
@@ -374,7 +375,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Get the number value of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The number value.
  */
 #define REDUCT_HANDLE_TO_NUMBER(_handle) \
@@ -387,10 +388,19 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 /**
  * @brief Get the item pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The item pointer.
  */
 #define REDUCT_HANDLE_TO_ITEM(_handle) ((reduct_item_t*)(void*)(((_handle)._value) & REDUCT_HANDLE_MASK_PTR))
+
+/**
+ * @brief Check if two handles are storing the same value.
+ * 
+ * @param _a The first handle to compare.
+ * @param _b The second handle to compare.
+ * @return `true` if the handles are identical, `false` otherwise.
+ */
+#define REDUCT_HANDLE_IS_SAME(_a, _b) (((_a)._value) == ((_b)._value))
 
 /**
  * @brief Get the source site of the item a handle refers to.
@@ -411,7 +421,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the string pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The string pointer.
  */
 #define REDUCT_HANDLE_TO_STRING(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->string)
@@ -419,7 +429,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the list pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The list pointer.
  */
 #define REDUCT_HANDLE_TO_LIST(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->list)
@@ -427,7 +437,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the function pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The function pointer.
  */
 #define REDUCT_HANDLE_TO_FUNCTION(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->function)
@@ -435,7 +445,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the closure pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The closure pointer.
  */
 #define REDUCT_HANDLE_TO_CLOSURE(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->closure)
@@ -443,7 +453,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the native pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The native pointer.
  */
 #define REDUCT_HANDLE_TO_NATIVE(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->native)
@@ -451,7 +461,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the IR node pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The IR node pointer.
  */
 #define REDUCT_HANDLE_TO_RVSDG_NODE(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->rvsdgNode)
@@ -459,7 +469,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the IR edge pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The IR edge pointer.
  */
 #define REDUCT_HANDLE_TO_RVSDG_EDGE(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->rvsdgEdge)
@@ -467,7 +477,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the IR origin pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The IR origin pointer.
  */
 #define REDUCT_HANDLE_TO_RVSDG_ORIGIN(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->rvsdgOrigin)
@@ -475,7 +485,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the IR user pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The IR user pointer.
  */
 #define REDUCT_HANDLE_TO_RVSDG_USER(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->rvsdgUser)
@@ -483,14 +493,14 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Get the future pointer of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  */
 #define REDUCT_HANDLE_TO_FUTURE(_handle) (&REDUCT_HANDLE_TO_ITEM(_handle)->future)
 
 /**
  * @brief Get the boolean value of a handle.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return The boolean value.
  */
 #define REDUCT_HANDLE_TO_BOOL(_handle) (REDUCT_HANDLE_IS_TRUTHY(_handle) ? true : false)
@@ -567,14 +577,6 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  */
 #define REDUCT_HANDLE_CREATE_FUTURE(_reduct, _callable, _argc, _argv) \
     REDUCT_HANDLE_FROM_FUTURE(reduct_future_new(_reduct, _callable, _argc, _argv))
-
-/**
- * @brief Macro for iterating over all elements in a list handle.
- *
- * @param _handle The reduct_handle_t variable to store each element.
- * @param _list Pointer to the list handle.
- */
-#define REDUCT_HANDLE_FOR_EACH(_handle, _list) REDUCT_LIST_FOR_EACH(_handle, REDUCT_HANDLE_TO_LIST(_list))
 
 /**
  * @brief Get the value of the future referenced by the handle or the handle itself.
@@ -724,9 +726,11 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 /**
  * @brief Check if a handle is truthy.
  * 
- * @note This works since values smaller than `REDUCT_HANDLE_TAG_FALSY_LOW` will underflow to a huge value while values larger than `REDUCT_HANDLE_TAG_FALSY_LOW` will remain higher than `REDUCT_HANDLE_FALSY_WIDTH`.
+ * @note The subtraction is unsigned. A value below `REDUCT_HANDLE_TAG_FALSY_LOW` wraps around to a huge number and
+ * is truthy, while the window `REDUCT_HANDLE_FALSY_WIDTH` wide starting at that tag holds exactly `false` and `none`.
+ * Every other tag, and every number, is truthy.
  *
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is truthy, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_TRUTHY(_handle) \
@@ -737,7 +741,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  *
  * @see REDUCT_HANDLE_IS_TRUTHY()
  * 
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  * @return Non-zero if the handle is falsy, zero otherwise.
  */
 #define REDUCT_HANDLE_IS_FALSY(_handle) \
@@ -747,7 +751,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  * @brief Retain a handle, preventing its referenced item from being collected by the garbage collector.
  *
  * @param _reduct Pointer to the Reduct structure.
- * @param _handle Pointer to the handle.
+ * @param _handle The handle.
  */
 #define REDUCT_HANDLE_RETAIN(_reduct, _handle) \
     do \
@@ -776,26 +780,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
     } while (0)
 
 /**
- * @brief Free the item that a handle is referencing.
- *
- * Intended to be used by the GC or when it is known that a handle has no more users and its item was allocated by the
- * current thread.
- *
- * @param _reduct Pointer to the Reduct structure.
- * @param _handle The handle to the item.
- */
-#define REDUCT_HANDLE_FREE(_reduct, _handle) \
-    do \
-    { \
-        reduct_handle_t _h = (_handle); \
-        if (REDUCT_HANDLE_IS_ITEM(_h)) \
-        { \
-            reduct_item_free((_reduct), REDUCT_HANDLE_TO_ITEM(_h)); \
-        } \
-    } while (0)
-
-/**
- * @brief Ensure that a handle is a list or a string and return the pointer.
+ * @brief Ensure that a handle references an item and return the item pointer.
  *
  * @param reduct Pointer to the Reduct structure.
  * @param handle The handle.
@@ -806,7 +791,7 @@ static inline REDUCT_ALWAYS_INLINE struct reduct_item* reduct_handle_as_item(str
 {
     if (REDUCT_UNLIKELY(!REDUCT_HANDLE_IS_ITEM(handle)))
     {
-        REDUCT_ERROR_THROW(reduct, "expected a list or a string, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
+        REDUCT_ERROR_THROW(reduct, "expected an item, got %s", REDUCT_HANDLE_GET_TYPE_STRING(handle));
     }
 
     return REDUCT_HANDLE_TO_ITEM(handle);
@@ -920,6 +905,8 @@ REDUCT_API reduct_handle_t reduct_handle_nth(struct reduct* reduct, reduct_handl
 
 /**
  * @brief Get the length of a handle (list elements or string characters).
+ *
+ * The handle must reference a list or a string; the length of the item's storage is returned for any other type.
  *
  * @param reduct Pointer to the Reduct structure.
  * @param handle The handle.

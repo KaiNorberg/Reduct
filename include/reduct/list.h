@@ -35,7 +35,7 @@ struct reduct_item;
  */
 
 #define REDUCT_LIST_SMALL_MAX 4         ///< The maximum number of elements in a small list.
-#define REDUCT_LIST_LARGE_MIN 16        ///< The minimum number of elements in a large list.
+#define REDUCT_LIST_LARGE_MIN 16        ///< The minimum capacity of a large list.
 #define REDUCT_LIST_EXTRA_ROOM_FACTOR 2 ///< The factor of extra capacity to allocate around large lists.
 
 typedef uint8_t reduct_list_flags_t;
@@ -138,7 +138,7 @@ REDUCT_API reduct_handle_t reduct_list_merge(struct reduct* reduct, size_t count
  * @param list Pointer to the source list.
  * @param start The starting index (inclusive).
  * @param end The ending index (exclusive).
- * @return A pointer to the newly created list slice.
+ * @return A pointer to the slice, which is the source list itself when the full range is requested.
  */
 REDUCT_API reduct_list_t* reduct_list_slice(struct reduct* reduct, reduct_list_t* list, size_t start, size_t end);
 
@@ -168,7 +168,7 @@ REDUCT_API reduct_list_t* reduct_list_prepend(struct reduct* reduct, reduct_list
  * @param reduct Pointer to the Reduct structure.
  * @param a Pointer to the first list.
  * @param b Pointer to the second list.
- * @return A pointer to the newly created list.
+ * @return A pointer to the concatenated list; one of the inputs is returned unchanged when the other is empty.
  */
 REDUCT_API reduct_list_t* reduct_list_concat(struct reduct* reduct, reduct_list_t* a, reduct_list_t* b);
 

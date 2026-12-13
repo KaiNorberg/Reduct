@@ -53,9 +53,9 @@ typedef struct
 /**
  * @brief Create an arena chunk descriptor.
  *
- * @param arena Pointer to the arena the chunk belongs to.
- * @param size The size of the chunk in bytes.
- * @param data Pointer to the chunk data.
+ * @param _arena Pointer to the arena the chunk belongs to.
+ * @param _size The size of the chunk in bytes.
+ * @param _data Pointer to the chunk data.
  * @return An arena chunk descriptor.
  */
 #define REDUCT_ARENA_CHUNK(_arena, _size, _data) ((reduct_arena_chunk_t){(_arena), (_size), (_data)})

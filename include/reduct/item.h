@@ -177,17 +177,6 @@ REDUCT_API reduct_item_t* reduct_item_new(struct reduct* reduct);
 REDUCT_API void reduct_item_deinit(struct reduct* reduct, reduct_item_t* item);
 
 /**
- * @brief Free an item.
- *
- * Intended to be used by the GC or when it is known that an item has no more users and was allocated by the current
- * thread.
- *
- * @param reduct Pointer to the Reduct structure.
- * @param item Pointer to the item to free.
- */
-REDUCT_API void reduct_item_free(struct reduct* reduct, reduct_item_t* item);
-
-/**
  * @brief Get the string representation of the type of an item.
  *
  * @param item Pointer to the item.

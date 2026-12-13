@@ -758,7 +758,8 @@ REDUCT_API reduct_rvsdg_origin_t* reduct_rvsdg_region_argument(reduct_rvsdg_regi
  * @brief Get the number of captured values a region receives from its owning node.
  *
  * @param region The region.
- * @return The number of arguments of the region that correspond to an input of the owning node.
+ * @return The number of arguments bound to an input of the owning node. A gamma region returns zero, since its
+ * arguments bind directly to its inputs, and so does a region with no owning node.
  */
 REDUCT_API uint16_t reduct_rvsdg_region_capture_count(reduct_rvsdg_region_t* region);
 
@@ -869,7 +870,8 @@ REDUCT_API bool reduct_rvsdg_node_is_recur_origin(reduct_rvsdg_node_t* node, red
  * @brief Check if a node is contained in the region of a phi node.
  *
  * @param node The node to check.
- * @return true if the node is nested inside a phi node's region.
+ * @return true if the node is a direct member of a phi node's region. Nodes deeper inside, such as the body of a
+ * lambda the region contains, return false.
  */
 REDUCT_API bool reduct_rvsdg_node_is_inside_phi(reduct_rvsdg_node_t* node);
 
@@ -877,7 +879,8 @@ REDUCT_API bool reduct_rvsdg_node_is_inside_phi(reduct_rvsdg_node_t* node);
  * @brief Resolve an origin to the value it aliases.
  *
  * @param origin The starting origin to resolve, can be `NULL`.
- * @return The resolved origin, which is the source of the value.
+ * @return The origin reached by following aliasing region arguments to the values they stand for. The walk stops at a
+ * value that is not a region argument and at a phi region argument, which refers to the result of the recursive call.
  */
 REDUCT_API reduct_rvsdg_origin_t* reduct_rvsdg_origin_resolve(reduct_rvsdg_origin_t* origin);
 

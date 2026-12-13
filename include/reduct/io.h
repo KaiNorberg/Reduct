@@ -82,7 +82,7 @@ struct reduct_io_stream;
 typedef struct reduct_io_global
 {
     struct reduct_io_stream** streams; ///< The open streams, indexed by descriptor, `NULL` where a slot is unused.
-    size_t count;                      ///< The number of slots in use.
+    size_t count;                      ///< The number of slots scanned for a free descriptor.
     size_t capacity;                   ///< The number of slots allocated.
 } reduct_io_global_t;
 

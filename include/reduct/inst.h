@@ -20,7 +20,8 @@
  * - C: Usually the second operand (register or constant).
  * - sAx: Signed offsets for jumps.
  *
- * To determine if the C field is a register or a constant the `reduct_mode_t` flags are used to modify the opcode.
+ * To determine if the C field is a register or a constant the `reduct_opcode_mode_t` flags are used to modify the
+ * opcode.
  *
  * @note The reason we avoid formats such as iABx, used within Lua, is that even if it increases the maximum constant
  * capacity it means that operations such as `REDUCT_OPCODE_EQUAL` always need to act on registers, which introduces
@@ -65,7 +66,8 @@ typedef uint32_t reduct_inst_t;
 #define REDUCT_INST_READS_REG(_inst, _reg) \
     ((REDUCT_OPCODE_READS_A(REDUCT_INST_GET_OP(_inst)) && (_reg) == REDUCT_INST_GET_A(_inst)) || \
         (REDUCT_OPCODE_READS_B(REDUCT_INST_GET_OP(_inst)) && (_reg) == REDUCT_INST_GET_B(_inst)) || \
-        (REDUCT_OPCODE_READS_C(REDUCT_INST_GET_OP(_inst)) && (_reg) == REDUCT_INST_GET_C(_inst)) || \
+        ((REDUCT_INST_GET_OP(_inst) & REDUCT_OPCODE_MODE_CONST) == 0 && \
+            REDUCT_OPCODE_READS_C(REDUCT_INST_GET_OP(_inst)) && (_reg) == REDUCT_INST_GET_C(_inst)) || \
         (REDUCT_OPCODE_READS_RANGE(REDUCT_INST_GET_OP(_inst)) && (_reg) >= REDUCT_INST_GET_A(_inst) && \
             (_reg) < REDUCT_INST_GET_A(_inst) + REDUCT_INST_GET_B(_inst)))
 

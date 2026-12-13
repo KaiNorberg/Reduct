@@ -683,11 +683,50 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(reduct_t* reduct, reduct_sche
         }
         else if (field->type == REDUCT_SCHEMA_TYPE_ENUM)
         {
-            const int32_t enumValue = *(int32_t*)val;
+            uint64_t rawValue;
+            switch (field->size)
+            {
+            case 1:
+            {
+                uint8_t value;
+                memcpy(&value, val, sizeof(value));
+                rawValue = value;
+                break;
+            }
+            case 2:
+            {
+                uint16_t value;
+                memcpy(&value, val, sizeof(value));
+                rawValue = value;
+                break;
+            }
+            case 4:
+            {
+                uint32_t value;
+                memcpy(&value, val, sizeof(value));
+                rawValue = value;
+                break;
+            }
+            case 8:
+            {
+                memcpy(&rawValue, val, sizeof(rawValue));
+                break;
+            }
+            default:
+            {
+                rawValue = 0;
+                break;
+            }
+            }
+
+            const unsigned shift = field->size < sizeof(rawValue) ? (unsigned)((sizeof(rawValue) - field->size) * 8) : 0;
+            const uint64_t bits = rawValue << shift;
+            const int32_t enumValue = (int32_t)((int64_t)bits >> shift);
+
             const char* keyword = NULL;
             for (size_t j = 0; j < field->as.enumeration.count; j++)
             {
-                if (field->as.enumeration.entries[j].value == enumValue)
+                if (((uint64_t)(int64_t)field->as.enumeration.entries[j].value << shift) == bits)
                 {
                     keyword = field->as.enumeration.entries[j].keyword;
                     break;

@@ -124,7 +124,7 @@ REDUCT_API reduct_native_t* reduct_native_new(struct reduct* reduct, reduct_nati
  */
 typedef struct reduct_native_resolution
 {
-    reduct_handle_t native; ///< The native value, `REDUCT_HANDLE_NONE` if the name has no runtime function.
+    reduct_handle_t native; ///< The native value, `REDUCT_HANDLE_UNSET` if the name has no runtime function.
     reduct_native_intrinsic_fn intrinsic; ///< The intrinsic that compiles calls to the name, `NULL` if it has none.
 } reduct_native_resolution_t;
 

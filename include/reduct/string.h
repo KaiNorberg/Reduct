@@ -31,7 +31,7 @@ struct reduct;
  *
  * ## Small and Large Strings
  *
- * For small strings, of a length less than `REDUCT_STRING_SMALL_MAX`, the string data is stored directly within the
+ * For small strings, of a length of at most `REDUCT_STRING_SMALL_MAX`, the string data is stored directly within the
  * string structure.
  *
  * For larger strings, the data is allocated from a dedicated string stack, with the string referencing this stack to
@@ -148,8 +148,7 @@ REDUCT_API bool reduct_string_is_equal(reduct_string_t* string, const char* str,
  * @brief Create a string with a reserved size.
  *
  * @param reduct Pointer to the Reduct structure.
- * @param data The raw buffer to create the string from.
- * @param len The length of the buffer.
+ * @param len The number of bytes to reserve.
  * @return A pointer to the string.
  */
 REDUCT_API reduct_string_t* reduct_string_new(struct reduct* reduct, size_t len);
@@ -280,7 +279,7 @@ REDUCT_API void reduct_string_release(struct reduct* reduct, reduct_string_t* st
  * @param string Pointer to the source string.
  * @param start The starting index.
  * @param len The length of the substring.
- * @return A pointer to the new string.
+ * @return A pointer to the substring, which is the source string itself when the whole string is requested.
  */
 REDUCT_API reduct_string_t* reduct_string_substr(struct reduct* reduct, reduct_string_t* string, size_t start,
     size_t len);

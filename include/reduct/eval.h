@@ -94,7 +94,7 @@ REDUCT_API reduct_handle_t reduct_eval(struct reduct* reduct, reduct_handle_t ha
  *
  * @param reduct The Reduct instance.
  * @param path The path to the file.
- * @param flags Optimization flags to control which optimizations are applied.
+ * @param optimize Optimization flags to control which optimizations are applied.
  * @return The result of the evaluation.
  */
 REDUCT_API reduct_handle_t reduct_eval_file(struct reduct* reduct, const char* path, reduct_optimize_flags_t optimize);
@@ -108,7 +108,7 @@ REDUCT_API reduct_handle_t reduct_eval_file(struct reduct* reduct, const char* p
  * @param reduct The Reduct instance.
  * @param str The string to evaluate.
  * @param len The length of the string.
- * @param flags Optimization flags to control which optimizations are applied.
+ * @param optimize Optimization flags to control which optimizations are applied.
  * @return The result of the evaluation.
  */
 REDUCT_API reduct_handle_t reduct_eval_string(struct reduct* reduct, const char* str, size_t len,
