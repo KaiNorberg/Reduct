@@ -263,47 +263,56 @@ LABEL_C_OP(_label, { \
         DISPATCH(); \
     }
 
-    const void* dispatchTable[256] = {
-        [0 ... 255] = &&label_invalid,
-        [REDUCT_OPCODE_NOP] = &&label_nop,
-        [REDUCT_OPCODE_MOV] = &&label_mov, [REDUCT_OPCODE_MOV_CONST] = &&label_mov_k,
-        [REDUCT_OPCODE_LIST] = &&label_list,
-        [REDUCT_OPCODE_CLOSURE] = &&label_closure, [REDUCT_OPCODE_CLOSURE_CONST] = &&label_closure_k,
-        [REDUCT_OPCODE_CAPTURE] = &&label_capture, [REDUCT_OPCODE_CAPTURE_CONST] = &&label_capture_k,
-        [REDUCT_OPCODE_JMP] = &&label_jmp,
-        [REDUCT_OPCODE_JMPF] = &&label_jmpf,
-        [REDUCT_OPCODE_JMPT] = &&label_jmpt,
-        [REDUCT_OPCODE_CALL] = &&label_call, [REDUCT_OPCODE_CALL_CONST] = &&label_call_k,
-        [REDUCT_OPCODE_RET] = &&label_ret, [REDUCT_OPCODE_RET_CONST] = &&label_ret_k,
-        [REDUCT_OPCODE_TAILCALL] = &&label_tailcall, [REDUCT_OPCODE_TAILCALL_CONST] = &&label_tailcall_k,
-        [REDUCT_OPCODE_RECUR] = &&label_recur,
-        [REDUCT_OPCODE_TAILRECUR] = &&label_tailrecur,
-        [REDUCT_OPCODE_EQ] = &&label_eq, [REDUCT_OPCODE_EQ_CONST] = &&label_eq_k,
-        [REDUCT_OPCODE_NEQ] = &&label_neq, [REDUCT_OPCODE_NEQ_CONST] = &&label_neq_k,
-        [REDUCT_OPCODE_LT] = &&label_lt, [REDUCT_OPCODE_LT_CONST] = &&label_lt_k,
-        [REDUCT_OPCODE_LE] = &&label_le, [REDUCT_OPCODE_LE_CONST] = &&label_le_k,
-        [REDUCT_OPCODE_GT] = &&label_gt, [REDUCT_OPCODE_GT_CONST] = &&label_gt_k,
-        [REDUCT_OPCODE_GE] = &&label_ge, [REDUCT_OPCODE_GE_CONST] = &&label_ge_k,
-        [REDUCT_OPCODE_ADD] = &&label_add, [REDUCT_OPCODE_ADD_CONST] = &&label_add_k,
-        [REDUCT_OPCODE_SUB] = &&label_sub, [REDUCT_OPCODE_SUB_CONST] = &&label_sub_k,
-        [REDUCT_OPCODE_MUL] = &&label_mul, [REDUCT_OPCODE_MUL_CONST] = &&label_mul_k,
-        [REDUCT_OPCODE_DIV] = &&label_div, [REDUCT_OPCODE_DIV_CONST] = &&label_div_k,
-        [REDUCT_OPCODE_MOD] = &&label_mod, [REDUCT_OPCODE_MOD_CONST] = &&label_mod_k,
-        [REDUCT_OPCODE_BAND] = &&label_band, [REDUCT_OPCODE_BAND_CONST] = &&label_band_k,
-        [REDUCT_OPCODE_BOR] = &&label_bor, [REDUCT_OPCODE_BOR_CONST] = &&label_bor_k,
-        [REDUCT_OPCODE_BXOR] = &&label_bxor, [REDUCT_OPCODE_BXOR_CONST] = &&label_bxor_k,
-        [REDUCT_OPCODE_BNOT] = &&label_bnot, [REDUCT_OPCODE_BNOT_CONST] = &&label_bnot_k,
-        [REDUCT_OPCODE_SHL] = &&label_shl, [REDUCT_OPCODE_SHL_CONST] = &&label_shl_k,
-        [REDUCT_OPCODE_SHR] = &&label_shr, [REDUCT_OPCODE_SHR_CONST] = &&label_shr_k,
-        [REDUCT_OPCODE_JEQ] = &&label_jeq, [REDUCT_OPCODE_JEQ_CONST] = &&label_jeq_k,
-        [REDUCT_OPCODE_JNEQ] = &&label_jneq, [REDUCT_OPCODE_JNEQ_CONST] = &&label_jneq_k,
-        [REDUCT_OPCODE_JLT] = &&label_jlt, [REDUCT_OPCODE_JLT_CONST] = &&label_jlt_k,
-        [REDUCT_OPCODE_JLE] = &&label_jle, [REDUCT_OPCODE_JLE_CONST] = &&label_jle_k,
-        [REDUCT_OPCODE_JGT] = &&label_jgt, [REDUCT_OPCODE_JGT_CONST] = &&label_jgt_k,
-        [REDUCT_OPCODE_JGE] = &&label_jge, [REDUCT_OPCODE_JGE_CONST] = &&label_jge_k,
-        [REDUCT_OPCODE_FORK] = shouldFork ? &&label_fork : &&label_call, [REDUCT_OPCODE_FORK_CONST] = shouldFork ? &&label_fork_k : &&label_call_k,
-        [REDUCT_OPCODE_JOIN] = shouldFork ? &&label_join : &&label_mov, [REDUCT_OPCODE_JOIN_CONST] = shouldFork ? &&label_join_k : &&label_mov_k,
-    };
+#define REDUCT_EVAL_DISPATCH_TABLE(_fork, _fork_k, _join, _join_k) \
+    { \
+        [0 ... 255] = &&label_invalid, \
+        [REDUCT_OPCODE_NOP] = &&label_nop, \
+        [REDUCT_OPCODE_MOV] = &&label_mov, [REDUCT_OPCODE_MOV_CONST] = &&label_mov_k, \
+        [REDUCT_OPCODE_LIST] = &&label_list, \
+        [REDUCT_OPCODE_CLOSURE] = &&label_closure, [REDUCT_OPCODE_CLOSURE_CONST] = &&label_closure_k, \
+        [REDUCT_OPCODE_CAPTURE] = &&label_capture, [REDUCT_OPCODE_CAPTURE_CONST] = &&label_capture_k, \
+        [REDUCT_OPCODE_JMP] = &&label_jmp, \
+        [REDUCT_OPCODE_JMPF] = &&label_jmpf, \
+        [REDUCT_OPCODE_JMPT] = &&label_jmpt, \
+        [REDUCT_OPCODE_CALL] = &&label_call, [REDUCT_OPCODE_CALL_CONST] = &&label_call_k, \
+        [REDUCT_OPCODE_RET] = &&label_ret, [REDUCT_OPCODE_RET_CONST] = &&label_ret_k, \
+        [REDUCT_OPCODE_TAILCALL] = &&label_tailcall, [REDUCT_OPCODE_TAILCALL_CONST] = &&label_tailcall_k, \
+        [REDUCT_OPCODE_RECUR] = &&label_recur, \
+        [REDUCT_OPCODE_TAILRECUR] = &&label_tailrecur, \
+        [REDUCT_OPCODE_EQ] = &&label_eq, [REDUCT_OPCODE_EQ_CONST] = &&label_eq_k, \
+        [REDUCT_OPCODE_NEQ] = &&label_neq, [REDUCT_OPCODE_NEQ_CONST] = &&label_neq_k, \
+        [REDUCT_OPCODE_LT] = &&label_lt, [REDUCT_OPCODE_LT_CONST] = &&label_lt_k, \
+        [REDUCT_OPCODE_LE] = &&label_le, [REDUCT_OPCODE_LE_CONST] = &&label_le_k, \
+        [REDUCT_OPCODE_GT] = &&label_gt, [REDUCT_OPCODE_GT_CONST] = &&label_gt_k, \
+        [REDUCT_OPCODE_GE] = &&label_ge, [REDUCT_OPCODE_GE_CONST] = &&label_ge_k, \
+        [REDUCT_OPCODE_ADD] = &&label_add, [REDUCT_OPCODE_ADD_CONST] = &&label_add_k, \
+        [REDUCT_OPCODE_SUB] = &&label_sub, [REDUCT_OPCODE_SUB_CONST] = &&label_sub_k, \
+        [REDUCT_OPCODE_MUL] = &&label_mul, [REDUCT_OPCODE_MUL_CONST] = &&label_mul_k, \
+        [REDUCT_OPCODE_DIV] = &&label_div, [REDUCT_OPCODE_DIV_CONST] = &&label_div_k, \
+        [REDUCT_OPCODE_MOD] = &&label_mod, [REDUCT_OPCODE_MOD_CONST] = &&label_mod_k, \
+        [REDUCT_OPCODE_BAND] = &&label_band, [REDUCT_OPCODE_BAND_CONST] = &&label_band_k, \
+        [REDUCT_OPCODE_BOR] = &&label_bor, [REDUCT_OPCODE_BOR_CONST] = &&label_bor_k, \
+        [REDUCT_OPCODE_BXOR] = &&label_bxor, [REDUCT_OPCODE_BXOR_CONST] = &&label_bxor_k, \
+        [REDUCT_OPCODE_BNOT] = &&label_bnot, [REDUCT_OPCODE_BNOT_CONST] = &&label_bnot_k, \
+        [REDUCT_OPCODE_SHL] = &&label_shl, [REDUCT_OPCODE_SHL_CONST] = &&label_shl_k, \
+        [REDUCT_OPCODE_SHR] = &&label_shr, [REDUCT_OPCODE_SHR_CONST] = &&label_shr_k, \
+        [REDUCT_OPCODE_JEQ] = &&label_jeq, [REDUCT_OPCODE_JEQ_CONST] = &&label_jeq_k, \
+        [REDUCT_OPCODE_JNEQ] = &&label_jneq, [REDUCT_OPCODE_JNEQ_CONST] = &&label_jneq_k, \
+        [REDUCT_OPCODE_JLT] = &&label_jlt, [REDUCT_OPCODE_JLT_CONST] = &&label_jlt_k, \
+        [REDUCT_OPCODE_JLE] = &&label_jle, [REDUCT_OPCODE_JLE_CONST] = &&label_jle_k, \
+        [REDUCT_OPCODE_JGT] = &&label_jgt, [REDUCT_OPCODE_JGT_CONST] = &&label_jgt_k, \
+        [REDUCT_OPCODE_JGE] = &&label_jge, [REDUCT_OPCODE_JGE_CONST] = &&label_jge_k, \
+        [REDUCT_OPCODE_FORK] = (_fork), [REDUCT_OPCODE_FORK_CONST] = (_fork_k), \
+        [REDUCT_OPCODE_JOIN] = (_join), [REDUCT_OPCODE_JOIN_CONST] = (_join_k), \
+    }
+
+    static const void* const forkDispatchTable[256] =
+        REDUCT_EVAL_DISPATCH_TABLE(&&label_fork, &&label_fork_k, &&label_join, &&label_join_k);
+    static const void* const callDispatchTable[256] =
+        REDUCT_EVAL_DISPATCH_TABLE(&&label_call, &&label_call_k, &&label_mov, &&label_mov_k);
+    const void* const* const dispatchTable = shouldFork ? forkDispatchTable : callDispatchTable;
+
+#undef REDUCT_EVAL_DISPATCH_TABLE
 
 #define LABEL_C_OP(_label, ...) \
     _label: \
