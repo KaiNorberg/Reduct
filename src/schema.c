@@ -547,18 +547,23 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
                         !strictValues);
                 }
             }
+            else if ((field->flags & REDUCT_SCHEMA_FIELD_FLAG_BROADCAST) && entry->length == 2)
+            {
+                const size_t count = field->size / field->as.array.elementSize;
+                for (size_t j = 0; j < count; j++)
+                {
+                    reduct_schema_apply_primitive(reduct, field->as.array.subtype, field->as.array.elementSize,
+                        (char*)target + j * field->as.array.elementSize, entry->handles[1], field->key, !strictValues);
+                }
+            }
             else
             {
-                for (uint32_t j = 1; j < entry->length; j++)
+                if (strictValues)
                 {
-                    if ((j - 1) * field->as.array.elementSize >= field->size)
-                    {
-                        break;
-                    }
-                    reduct_schema_apply_primitive(reduct, field->as.array.subtype, field->as.array.elementSize,
-                        (char*)target + (j - 1) * field->as.array.elementSize, entry->handles[j], field->key,
-                        !strictValues);
+                    REDUCT_ERROR_THROW_AT(reduct, entry->handles[1], "expected a list for '%s', got %s", field->key,
+                        REDUCT_HANDLE_GET_TYPE_STRING(entry->handles[1]));
                 }
+                continue;
             }
             continue;
         }
@@ -615,7 +620,7 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
 }
 
 REDUCT_API reduct_schema_index_t reduct_schema_find(struct reduct* reduct, reduct_schema_id_t id,
-    reduct_string_t* keyString)
+    struct reduct_string* keyString)
 {
     assert(reduct != NULL);
     assert(keyString != NULL);
@@ -719,7 +724,8 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(reduct_t* reduct, reduct_sche
             }
             }
 
-            const unsigned shift = field->size < sizeof(rawValue) ? (unsigned)((sizeof(rawValue) - field->size) * 8) : 0;
+            const unsigned shift =
+                field->size < sizeof(rawValue) ? (unsigned)((sizeof(rawValue) - field->size) * 8) : 0;
             const uint64_t bits = rawValue << shift;
             const int32_t enumValue = (int32_t)((int64_t)bits >> shift);
 

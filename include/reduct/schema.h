@@ -7,7 +7,6 @@
 #include <stdbool.h>
 
 struct reduct;
-typedef struct reduct_string reduct_string_t;
 
 /**
  * @file schema.h
@@ -22,9 +21,8 @@ typedef struct reduct_string reduct_string_t;
  * The `reduct_schema_apply()` function expects an association list where each key corresponds to a field in the schema
  * and the value is the data for that field.
  *
- * Arrays are an exception to the above and can be specified in two ways:
- * - `("my-key" ("first" "second" "third"))`
- * - `("my-key" "first" "second" "third")`
+ * Fields declared with `REDUCT_SCHEMA_FIELD_ARRAY_BROADCAST` also accept a single scalar value, which is repeated
+ * across every element of the array.
  *
  * Enum fields are validated against a table of keywords registered with the schema. In strict mode an invalid keyword
  * throws an error naming both the keyword and the field.
@@ -56,6 +54,16 @@ typedef enum reduct_schema_type
 } reduct_schema_type_t;
 
 /**
+ * @brief Schema field flags.
+ * @enum reduct_schema_field_flags_t
+ */
+typedef enum reduct_schema_field_flags
+{
+    REDUCT_SCHEMA_FIELD_FLAG_NONE = 0,
+    REDUCT_SCHEMA_FIELD_FLAG_BROADCAST = 1 << 0, ///< Repeat a single scalar value across every array element.
+} reduct_schema_field_flags_t;
+
+/**
  * @brief A single keyword/value pair of an enum field.
  * @struct reduct_schema_enum_t
  */
@@ -75,6 +83,7 @@ typedef struct reduct_schema
     size_t offset;
     size_t size;
     reduct_schema_type_t type;
+    reduct_schema_field_flags_t flags;
     union {
         struct
         {
@@ -170,7 +179,7 @@ REDUCT_API void reduct_schema_apply(struct reduct* reduct, reduct_schema_id_t id
  * @return The index of the field, or `REDUCT_SCHEMA_INDEX_NONE` if the string is not a key in the schema.
  */
 REDUCT_API reduct_schema_index_t reduct_schema_find(struct reduct* reduct, reduct_schema_id_t id,
-    reduct_string_t* keyString);
+    struct reduct_string* keyString);
 
 /**
  * @brief Get the number of fields in a schema.
@@ -212,6 +221,7 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
     (reduct_schema_t) \
     { \
         (_key), offsetof(_struct, _member), sizeof(((_struct*)0)->_member), REDUCT_SCHEMA_TYPE_##_type, \
+        REDUCT_SCHEMA_FIELD_FLAG_NONE, \
         {{0}} \
     }
 
@@ -228,6 +238,29 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
     (reduct_schema_t) \
     { \
         (_key), offsetof(_struct, _member), sizeof(((_struct*)0)->_member), REDUCT_SCHEMA_TYPE_ARRAY, \
+        REDUCT_SCHEMA_FIELD_FLAG_NONE, \
+        { \
+            .array = {REDUCT_SCHEMA_TYPE_##_subtype, sizeof(((_struct*)0)->_member[0])} \
+        } \
+    }
+
+/**
+ * @brief Helper macro to define a broadcast array schema field.
+ *
+ * In addition to an explicit list value, the field accepts a single scalar value which is repeated across every
+ * array element.
+ *
+ * @param _struct The C structure type.
+ * @param _key The key string in the association list.
+ * @param _member The array member name.
+ * @param _subtype The `reduct_schema_type_t` of the elements, only the suffix is required, `REDUCT_SCHEMA_TYPE_` is
+ * added automatically.
+ */
+#define REDUCT_SCHEMA_FIELD_ARRAY_BROADCAST(_struct, _key, _member, _subtype) \
+    (reduct_schema_t) \
+    { \
+        (_key), offsetof(_struct, _member), sizeof(((_struct*)0)->_member), REDUCT_SCHEMA_TYPE_ARRAY, \
+        REDUCT_SCHEMA_FIELD_FLAG_BROADCAST, \
         { \
             .array = {REDUCT_SCHEMA_TYPE_##_subtype, sizeof(((_struct*)0)->_member[0])} \
         } \
@@ -247,6 +280,7 @@ REDUCT_API reduct_handle_t reduct_schema_serialize(struct reduct* reduct, reduct
     (reduct_schema_t) \
     { \
         (_key), offsetof(_struct, _member), sizeof(((_struct*)0)->_member), REDUCT_SCHEMA_TYPE_ENUM, \
+        REDUCT_SCHEMA_FIELD_FLAG_NONE, \
         { \
             .enumeration = {(_entries), REDUCT_ARRAY_SIZE(_entries)} \
         } \

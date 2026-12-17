@@ -457,7 +457,7 @@ static reduct_rvsdg_origin_t* reduct_build_import(reduct_builder_t* builder, red
     reduct_handle_t path = list->handles[1];
     reduct_handle_t compiler = (list->length >= 3) ? list->handles[2] : REDUCT_HANDLE_NONE();
     reduct_handle_t compilerArgs = (list->length == 4) ? list->handles[3] : REDUCT_HANDLE_NONE();
-    
+
     for (size_t i = 0; i < builder->importCount; i++)
     {
         if (reduct_handle_is_equal(builder->reduct, builder->imports[i].path, path) &&
@@ -553,8 +553,8 @@ static reduct_rvsdg_origin_t* reduct_build_not(reduct_builder_t* builder, reduct
 
     reduct_rvsdg_edge_connect(builder->reduct, reduct_build_constant_in(builder, falsyRegion, REDUCT_HANDLE_TRUE()),
         falsyRegion->result);
-    reduct_rvsdg_edge_connect(builder->reduct,
-        reduct_build_constant_in(builder, truthyRegion, REDUCT_HANDLE_FALSE()), truthyRegion->result);
+    reduct_rvsdg_edge_connect(builder->reduct, reduct_build_constant_in(builder, truthyRegion, REDUCT_HANDLE_FALSE()),
+        truthyRegion->result);
 
     return gamma->output;
 }
@@ -666,8 +666,8 @@ static reduct_rvsdg_origin_t* reduct_build_comparison_internal(reduct_builder_t*
     reduct_rvsdg_region_t* falsyRegion = reduct_rvsdg_node_gamma_region(gamma, false);
     reduct_rvsdg_region_t* truthyRegion = reduct_rvsdg_node_gamma_region(gamma, true);
 
-    reduct_rvsdg_edge_connect(builder->reduct,
-        reduct_build_constant_in(builder, falsyRegion, REDUCT_HANDLE_FALSE()), falsyRegion->result);
+    reduct_rvsdg_edge_connect(builder->reduct, reduct_build_constant_in(builder, falsyRegion, REDUCT_HANDLE_FALSE()),
+        falsyRegion->result);
 
     {
         reduct_builder_scope_t scope;

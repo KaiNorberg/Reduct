@@ -62,10 +62,10 @@ typedef enum
 
 #define REDUCT_HANDLE_OFFSET_NUMBER 0x0007000000000000ULL ///< Offset used for encoding doubles.
 
-#define REDUCT_HANDLE_TAG_ITEM 0x0000000000000000ULL ///< Tag for item handles.
-#define REDUCT_HANDLE_TAG_TRUE 0x0001000000000000ULL ///< Tag for the constant true.
+#define REDUCT_HANDLE_TAG_ITEM 0x0000000000000000ULL  ///< Tag for item handles.
+#define REDUCT_HANDLE_TAG_TRUE 0x0001000000000000ULL  ///< Tag for the constant true.
 #define REDUCT_HANDLE_TAG_FALSE 0x0002000000000000ULL ///< Tag for the constant false.
-#define REDUCT_HANDLE_TAG_NONE 0x0003000000000000ULL ///< Tag for the constant none, an absent value.
+#define REDUCT_HANDLE_TAG_NONE 0x0003000000000000ULL  ///< Tag for the constant none, an absent value.
 
 /**
  * @brief The first tag that is falsy.
@@ -395,7 +395,7 @@ REDUCT_API const char* reduct_handle_type_string(reduct_handle_type_t type);
 
 /**
  * @brief Check if two handles are storing the same value.
- * 
+ *
  * @param _a The first handle to compare.
  * @param _b The second handle to compare.
  * @return `true` if the handles are identical, `false` otherwise.
@@ -725,7 +725,7 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
 
 /**
  * @brief Check if a handle is truthy.
- * 
+ *
  * @note The subtraction is unsigned. A value below `REDUCT_HANDLE_TAG_FALSY_LOW` wraps around to a huge number and
  * is truthy, while the window `REDUCT_HANDLE_FALSY_WIDTH` wide starting at that tag holds exactly `false` and `none`.
  * Every other tag, and every number, is truthy.
@@ -733,19 +733,17 @@ static inline reduct_site_t reduct_handle_get_site(reduct_handle_t _handle)
  * @param _handle The handle.
  * @return Non-zero if the handle is truthy, zero otherwise.
  */
-#define REDUCT_HANDLE_IS_TRUTHY(_handle) \
-    (((_handle)._value - REDUCT_HANDLE_TAG_FALSY_LOW) >= REDUCT_HANDLE_FALSY_WIDTH)
+#define REDUCT_HANDLE_IS_TRUTHY(_handle) (((_handle)._value - REDUCT_HANDLE_TAG_FALSY_LOW) >= REDUCT_HANDLE_FALSY_WIDTH)
 
 /**
  * @brief Check if a handle is falsy.
  *
  * @see REDUCT_HANDLE_IS_TRUTHY()
- * 
+ *
  * @param _handle The handle.
  * @return Non-zero if the handle is falsy, zero otherwise.
  */
-#define REDUCT_HANDLE_IS_FALSY(_handle) \
-    (((_handle)._value - REDUCT_HANDLE_TAG_FALSY_LOW) < REDUCT_HANDLE_FALSY_WIDTH)
+#define REDUCT_HANDLE_IS_FALSY(_handle) (((_handle)._value - REDUCT_HANDLE_TAG_FALSY_LOW) < REDUCT_HANDLE_FALSY_WIDTH)
 
 /**
  * @brief Retain a handle, preventing its referenced item from being collected by the garbage collector.

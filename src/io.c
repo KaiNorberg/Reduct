@@ -843,9 +843,8 @@ REDUCT_API void reduct_io_remove(reduct_t* reduct, const char* path, size_t leng
 
 #if defined(_WIN32)
     struct _stat64 info;
-    const int result = _stat64(resolved.data, &info) == 0 && (info.st_mode & _S_IFDIR) != 0
-        ? _rmdir(resolved.data)
-        : remove(resolved.data);
+    const int result = _stat64(resolved.data, &info) == 0 && (info.st_mode & _S_IFDIR) != 0 ? _rmdir(resolved.data)
+                                                                                            : remove(resolved.data);
 #else
     const int result = remove(resolved.data);
 #endif

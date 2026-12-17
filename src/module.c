@@ -441,9 +441,8 @@ REDUCT_API reduct_handle_t reduct_module_import(struct reduct* reduct, reduct_ha
         {
             char executablePath[REDUCT_PATH_MAX];
             const DWORD executableLength = GetModuleFileNameA(NULL, executablePath, REDUCT_PATH_MAX);
-            char* executableName = executableLength > 0 && executableLength < REDUCT_PATH_MAX
-                ? strrchr(executablePath, '\\')
-                : NULL;
+            char* executableName =
+                executableLength > 0 && executableLength < REDUCT_PATH_MAX ? strrchr(executablePath, '\\') : NULL;
 
             if (executableName != NULL)
             {
@@ -495,7 +494,8 @@ load_shared_lib:
         if (init == NULL)
         {
             REDUCT_LIB_CLOSE(lib);
-            REDUCT_ERROR_THROW(reduct, "could not find %s in %s (missing REDUCT_MODULE_EXPORT?)", REDUCT_MODULE_ENTRY, pathString);
+            REDUCT_ERROR_THROW(reduct, "could not find %s in %s (missing REDUCT_MODULE_EXPORT?)", REDUCT_MODULE_ENTRY,
+                pathString);
         }
 
         reduct_module_t* module = reduct_module_new_raw(reduct, pathString);

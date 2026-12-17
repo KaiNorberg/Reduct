@@ -673,8 +673,9 @@ static inline void reduct_standard_sequence_normalize_range(reduct_t* reduct, re
     reduct_handle_t endHandle, size_t length, size_t* outStart, size_t* outEnd)
 {
     *outStart = reduct_standard_sequence_clamp_index(reduct, startHandle, length, 0);
-    *outEnd = REDUCT_HANDLE_IS_NONE(endHandle) ? length
-                                              : reduct_standard_sequence_clamp_index(reduct, endHandle, length, length);
+    *outEnd = REDUCT_HANDLE_IS_NONE(endHandle)
+        ? length
+        : reduct_standard_sequence_clamp_index(reduct, endHandle, length, length);
 }
 
 static reduct_handle_t reduct_standard_len(reduct_t* reduct, size_t argc, reduct_handle_t* argv)
