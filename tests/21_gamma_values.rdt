@@ -1,0 +1,23 @@
+(def make-tokens (lambda (x)
+    (list
+        ("a" (+ x 1))
+        ("b" (+ x 2))
+    )
+))
+
+(def compute (lambda (x flag)
+    (def tokens (make-tokens x))
+    (def branch-value (if flag (get-in tokens "a") 0))
+    (list
+        ("branch" branch-value)
+        ("token" (get-in tokens "b"))
+    )
+))
+
+(def result (compute 10 false))
+(def ok (and
+    (== (get-in result "branch") 0)
+    (== (get-in result "token") 12)
+))
+
+(if ok () (throw! "branch-shared value was not computed outside the taken branch"))

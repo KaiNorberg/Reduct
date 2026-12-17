@@ -1,0 +1,8 @@
+(def shared (lambda (x) (+ x 1)))
+(def value 1)
+
+(list
+    ("shared" shared)
+    ("value" value)
+    ("tag" "a")
+)

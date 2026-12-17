@@ -1,0 +1,11 @@
+(def f (lambda (x) (+ x 1)))
+(def g (lambda (x) (f x)))
+
+(def pair (list ("g" g) ("tag" "a")))
+(def ok (and
+    (== (len pair) 2)
+    (== (get-in pair "tag") "a")
+    (== ((get-in pair "g") 10) 11)
+))
+
+(if ok () (throw! "closure capture value was corrupted"))

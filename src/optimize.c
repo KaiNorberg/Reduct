@@ -1488,6 +1488,11 @@ static bool reduct_optimize_region_node(reduct_t* reduct, reduct_rvsdg_node_t* n
         }
     }
 
+    if (node->region == NULL)
+    {
+        return true;
+    }
+
     if (node->output->edgeCount == 0)
     {
         reduct_rvsdg_node_delete(reduct, node);
@@ -1523,6 +1528,12 @@ static bool reduct_optimize_region(reduct_t* reduct, reduct_rvsdg_region_t* regi
             if (reduct_optimize_region_node(reduct, node, func))
             {
                 changed = true;
+            }
+
+            if (next != NULL && next->region != region)
+            {
+                changed = true;
+                break;
             }
             node = next;
         }

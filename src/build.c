@@ -21,11 +21,20 @@ typedef struct reduct_builder_scope
     reduct_rvsdg_node_t* lambdaNode;
 } reduct_builder_scope_t;
 
+typedef struct reduct_builder_import
+{
+    reduct_handle_t path;
+    reduct_rvsdg_origin_t* value;
+} reduct_builder_import_t;
+
 typedef struct reduct_builder
 {
     reduct_t* reduct;
     reduct_item_t* lastItem;
     reduct_builder_scope_t* scope;
+    reduct_builder_import_t* imports;
+    size_t importCount;
+    size_t importCapacity;
     reduct_string_t* eString;
     reduct_string_t* piString;
     reduct_string_t* noneString;
@@ -448,9 +457,41 @@ static reduct_rvsdg_origin_t* reduct_build_import(reduct_builder_t* builder, red
     reduct_handle_t path = list->handles[1];
     reduct_handle_t compiler = (list->length >= 3) ? list->handles[2] : REDUCT_HANDLE_NONE();
     reduct_handle_t compilerArgs = (list->length == 4) ? list->handles[3] : REDUCT_HANDLE_NONE();
+    
+    for (size_t i = 0; i < builder->importCount; i++)
+    {
+        if (reduct_handle_is_equal(builder->reduct, builder->imports[i].path, path) &&
+            reduct_rvsdg_origin_region(builder->imports[i].value) == builder->scope->region)
+        {
+            return builder->imports[i].value;
+        }
+    }
+
     reduct_handle_t ast = reduct_module_import(builder->reduct, path, compiler, compilerArgs);
 
-    return reduct_build_generic_block(builder, ast, 0);
+    reduct_builder_scope_t scope;
+    reduct_builder_enter_scope(builder, &scope, builder->scope->region, builder->scope->lambdaNode);
+    reduct_rvsdg_origin_t* origin = reduct_build_generic_block(builder, ast, 0);
+    reduct_builder_exit_scope(builder);
+
+    if (builder->importCount == builder->importCapacity)
+    {
+        size_t newCapacity = builder->importCapacity == 0 ? 16 : builder->importCapacity * 2;
+        reduct_builder_import_t* newImports =
+            (reduct_builder_import_t*)realloc(builder->imports, newCapacity * sizeof(reduct_builder_import_t));
+        if (newImports == NULL)
+        {
+            REDUCT_ERROR_THROW(builder->reduct, "out of memory");
+        }
+        builder->imports = newImports;
+        builder->importCapacity = newCapacity;
+    }
+
+    builder->imports[builder->importCount].path = path;
+    builder->imports[builder->importCount].value = origin;
+    builder->importCount++;
+
+    return origin;
 }
 
 static reduct_rvsdg_origin_t* reduct_build_if(reduct_builder_t* builder, reduct_list_t* list)
@@ -1208,6 +1249,8 @@ REDUCT_API reduct_handle_t reduct_build(reduct_t* reduct, reduct_handle_t ast)
 
     reduct_rvsdg_origin_t* origin = reduct_build_handle(&builder, ast);
     reduct_rvsdg_edge_connect(builder.reduct, origin, lambda->firstRegion->result);
+
+    free(builder.imports);
 
     return REDUCT_HANDLE_FROM_RVSDG_NODE(lambda);
 }

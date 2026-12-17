@@ -1,0 +1,18 @@
+(def shared 100)
+(def value 50)
+
+(def a (import "tests/modules/import_scope_a.rdt"))
+(def b (import "tests/modules/import_scope_b.rdt"))
+
+(def ok (and
+    (== shared 100)
+    (== value 50)
+    (== (a.shared 10) 11)
+    (== (b.shared 10) 20)
+    (== a.value 1)
+    (== b.value 2)
+    (== a.tag "a")
+    (== b.tag "b")
+))
+
+(if ok () (throw! "import scope leaked or modules collided"))

@@ -203,6 +203,15 @@ static void reduct_emitter_cache_put(reduct_emitter_t* emitter, reduct_rvsdg_ori
 
     for (size_t i = 0; i < emitter->cacheCount; i++)
     {
+        if (emitter->cache[i].origin == origin)
+        {
+            emitter->cache[i].expr = expr;
+            return;
+        }
+    }
+
+    for (size_t i = 0; i < emitter->cacheCount; i++)
+    {
         if (emitter->cache[i].remainingUses == 0)
         {
             emitter->cache[i].origin = origin;
@@ -731,7 +740,7 @@ static reduct_emitter_expr_t reduct_emit_gamma(reduct_emitter_t* emitter, reduct
             }
         }
 
-        if (!shared)
+        if (!shared && origin->edgeCount <= 1)
         {
             continue;
         }

@@ -69,10 +69,16 @@ static inline uint16_t reduct_function_grow_constants(reduct_t* reduct, reduct_f
 {
     if (func->constantCount >= func->constantCapacity)
     {
-        uint32_t newCapacity = func->constantCapacity == 0 ? 16 : func->constantCapacity * 2;
-        if ((uint32_t)func->captureCount + newCapacity > REDUCT_CONSTANT_MAX)
+        uint32_t maxCapacity = REDUCT_CONSTANT_MAX - (uint32_t)func->captureCount;
+        if ((uint32_t)func->constantCount >= maxCapacity)
         {
             REDUCT_ERROR_THROW(reduct, "too many constants in function");
+        }
+
+        uint32_t newCapacity = func->constantCapacity == 0 ? 16 : func->constantCapacity * 2;
+        if (newCapacity > maxCapacity)
+        {
+            newCapacity = maxCapacity;
         }
         reduct_handle_t* newConstants = realloc(func->constants, newCapacity * sizeof(reduct_handle_t));
         if (newConstants == NULL)
