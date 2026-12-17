@@ -1231,26 +1231,41 @@ REDUCT_API reduct_handle_t reduct_build(reduct_t* reduct, reduct_handle_t ast)
         REDUCT_ERROR_THROW(reduct, "expected list as root of AST, got %s", REDUCT_HANDLE_GET_TYPE_STRING(ast));
     }
 
-    reduct_builder_t builder = {
-        .reduct = reduct,
-        .lastItem = REDUCT_HANDLE_TO_ITEM(ast),
-        .eString = reduct_string_lookup(reduct, "e", 1, REDUCT_STRING_LOOKUP_NONE),
-        .piString = reduct_string_lookup(reduct, "pi", 2, REDUCT_STRING_LOOKUP_NONE),
-        .noneString = reduct_string_lookup(reduct, "none", 4, REDUCT_STRING_LOOKUP_NONE),
-        .trueString = reduct_string_lookup(reduct, "true", 4, REDUCT_STRING_LOOKUP_NONE),
-        .falseString = reduct_string_lookup(reduct, "false", 5, REDUCT_STRING_LOOKUP_NONE),
-    };
+    reduct_builder_t* builder = calloc(1, sizeof(reduct_builder_t));
+    if (builder == NULL)
+    {
+        REDUCT_ERROR_THROW(reduct, "out of memory");
+    }
 
-    reduct_rvsdg_node_t* lambda = reduct_rvsdg_node_new_lambda(builder.reduct, NULL);
-    REDUCT_RVSDG_NODE_TO_ITEM(lambda)->site = REDUCT_HANDLE_TO_ITEM(ast)->site;
+    reduct_rvsdg_node_t* lambda = NULL;
+    reduct_error_t error = REDUCT_ERROR();
+    REDUCT_ERROR_TRY(reduct, &error)
+    {
+        builder->reduct = reduct;
+        builder->lastItem = REDUCT_HANDLE_TO_ITEM(ast);
+        builder->eString = reduct_string_lookup(reduct, "e", 1, REDUCT_STRING_LOOKUP_NONE);
+        builder->piString = reduct_string_lookup(reduct, "pi", 2, REDUCT_STRING_LOOKUP_NONE);
+        builder->noneString = reduct_string_lookup(reduct, "none", 4, REDUCT_STRING_LOOKUP_NONE);
+        builder->trueString = reduct_string_lookup(reduct, "true", 4, REDUCT_STRING_LOOKUP_NONE);
+        builder->falseString = reduct_string_lookup(reduct, "false", 5, REDUCT_STRING_LOOKUP_NONE);
 
-    reduct_builder_scope_t scope;
-    reduct_builder_enter_scope(&builder, &scope, lambda->firstRegion, lambda);
+        lambda = reduct_rvsdg_node_new_lambda(builder->reduct, NULL);
+        REDUCT_RVSDG_NODE_TO_ITEM(lambda)->site = REDUCT_HANDLE_TO_ITEM(ast)->site;
 
-    reduct_rvsdg_origin_t* origin = reduct_build_handle(&builder, ast);
-    reduct_rvsdg_edge_connect(builder.reduct, origin, lambda->firstRegion->result);
+        reduct_builder_scope_t scope;
+        reduct_builder_enter_scope(builder, &scope, lambda->firstRegion, lambda);
 
-    free(builder.imports);
+        reduct_rvsdg_origin_t* origin = reduct_build_handle(builder, ast);
+        reduct_rvsdg_edge_connect(builder->reduct, origin, lambda->firstRegion->result);
+    }
+
+    free(builder->imports);
+    free(builder);
+
+    if (!REDUCT_ERROR_SUCCESS(&error))
+    {
+        reduct_error_raise(reduct, error.site, error.type, "%s", error.message);
+    }
 
     return REDUCT_HANDLE_FROM_RVSDG_NODE(lambda);
 }
