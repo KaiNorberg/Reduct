@@ -40,6 +40,11 @@ REDUCT_API reduct_list_t* reduct_list_new(reduct_t* reduct, size_t length)
         atomic_init(&list->flags, REDUCT_LIST_FLAG_LARGE);
     }
 
+    for (size_t i = 0; i < length; i++)
+    {
+        list->handles[i] = REDUCT_HANDLE_NONE();
+    }
+
     return list;
 }
 
