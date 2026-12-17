@@ -394,12 +394,9 @@ REDUCT_API void reduct_rvsdg_node_delete(struct reduct* reduct, reduct_rvsdg_nod
 
     for (reduct_rvsdg_region_t* region = node->firstRegion; region != NULL; region = region->next)
     {
-        reduct_rvsdg_node_t* curr = region->firstNode;
-        while (curr != NULL)
+        while (region->firstNode != NULL)
         {
-            reduct_rvsdg_node_t* next = curr->next;
-            reduct_rvsdg_node_delete(reduct, curr);
-            curr = next;
+            reduct_rvsdg_node_delete(reduct, region->firstNode);
         }
 
         reduct_rvsdg_edge_disconnect(region->result->edge);
