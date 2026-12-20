@@ -36,8 +36,15 @@ Alternatively, you can build Reduct from source:
 ```bash
 git clone https://github.com/KaiNorberg/Reduct.git
 cd Reduct
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake --preset release
+cmake --build --preset release
+```
+
+Presets are also provided for `debug`, `testing` (sanitizers), and `fuzzing` (libFuzzer):
+
+```bash
+cmake --preset debug
+cmake --build --preset debug
 ```
 
 To install write:
@@ -744,9 +751,9 @@ The benchmark programs found in `bench/` also serve as code examples.
 
 ## Testing
 
-Testing is done via the `tests/run_tests.sh` script, which is ran via [github actions](https://github.com/KaiNorberg/Reduct/blob/main/.github/workflows/test.yml) on Ubuntu, Windows and macOS.
+Testing is done via the `run_tests.sh` script, which is ran via [github actions](https://github.com/KaiNorberg/Reduct/blob/main/.github/workflows/test.yml) on Ubuntu, Windows and macOS.
 
-The script will compile the CLI tool with clang `-fsanitize=address,undefined`, run a set of test scripts found in `tests/` and then use libfuzzer to fuzz the parser, compiler and optimizer.
+The script uses the `testing` and `fuzzing` presets to compile the CLI tool with `-fsanitize=address,undefined`, run a set of test scripts found in `tests/` and then use libfuzzer to fuzz the parser, compiler and optimizer.
 
 In addition to the test script, the code base heavily uses assertions to, hopefully, catch any potential bugs or regressions.
 

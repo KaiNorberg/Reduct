@@ -7,8 +7,6 @@ RED='\033[0;31m'
 YELLOW='\033[0;33m'
 NC='\033[0m'
 
-ROOT_DIR="."
-BUILD_DIR="bench/build_release"
 BENCH_DIR="bench"
 OUTPUT_MD="BENCHMARKS.md"
 
@@ -31,14 +29,10 @@ check_dep "heaptrack_print"
 
 echo -e "Step 1: Compiling Reduct in Release Mode..."
 
-cmake -S "." -B "$BUILD_DIR" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DREDUCT_USE_SANITIZERS=OFF \
-    -DREDUCT_USE_FUZZER=OFF > /dev/null
+cmake --preset release > /dev/null
+cmake --build --preset release --parallel "$(nproc)" > /dev/null
 
-cmake --build "$BUILD_DIR" --parallel "$(nproc)" > /dev/null
-
-REDUCT_BIN="./$BUILD_DIR/reduct"
+REDUCT_BIN="./build/reduct"
 if [ ! -f "$REDUCT_BIN" ]; then
     echo -e "${RED}Build failed: Binary not found at $REDUCT_BIN${NC}"
     exit 1

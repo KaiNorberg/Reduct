@@ -7,11 +7,6 @@ RED='\033[0;31m'
 YELLOW='\033[0;33m'
 NC='\033[0m'
 
-CMAKE_GEN_OPTS=""
-if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" ]]; then
-    CMAKE_GEN_OPTS="-G Ninja"
-fi
-
 FUZZ_TIME="${FUZZ_TIME:-60}"
 
 CRASH_DIR="tests/fuzz_crashes"
@@ -19,12 +14,9 @@ CORPUS_DIR="tests/fuzz_corpus"
 
 echo -e "Step 1: Compiling with Sanitizers..."
 
-cmake $CMAKE_GEN_OPTS -S "." -B tests/build_san \
-    -DCMAKE_BUILD_TYPE=Debug \
-    -DREDUCT_USE_SANITIZERS=ON
-
-cmake --build tests/build_san
-REDUCT_BIN="tests/build_san/reduct"
+cmake --preset testing
+cmake --build --preset testing
+REDUCT_BIN="build-testing/reduct"
 
 if [ -f "${REDUCT_BIN}.exe" ]; then
     REDUCT_BIN="${REDUCT_BIN}.exe"
@@ -83,13 +75,9 @@ if ! command -v clang &> /dev/null; then
     [ $FAIL_COUNT -eq 0 ] && exit 0 || exit 1
 fi
 
-cmake $CMAKE_GEN_OPTS -S "." -B tests/build_fuzz \
-    -DCMAKE_BUILD_TYPE=Debug \
-    -DCMAKE_C_COMPILER=clang \
-    -DREDUCT_USE_FUZZER=ON
-
-cmake --build tests/build_fuzz
-FUZZ_BIN="tests/build_fuzz/fuzz"
+cmake --preset fuzzing
+cmake --build --preset fuzzing
+FUZZ_BIN="build-fuzzing/fuzz"
 
 echo -e "${GREEN}Build successful: fuzz target created.${NC}"
 echo "----------------------------------------------------"

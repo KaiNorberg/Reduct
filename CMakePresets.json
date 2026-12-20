@@ -1,0 +1,65 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 25,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "release",
+            "displayName": "Release",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "debug",
+            "displayName": "Debug",
+            "inherits": "release",
+            "binaryDir": "${sourceDir}/build-debug",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "testing",
+            "displayName": "Debug + sanitizers",
+            "inherits": "debug",
+            "binaryDir": "${sourceDir}/build-testing",
+            "cacheVariables": {
+                "REDUCT_USE_SANITIZERS": "ON"
+            }
+        },
+        {
+            "name": "fuzzing",
+            "displayName": "Debug + libFuzzer",
+            "inherits": "debug",
+            "binaryDir": "${sourceDir}/build-fuzzing",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "REDUCT_USE_FUZZER": "ON"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "release",
+            "configurePreset": "release"
+        },
+        {
+            "name": "debug",
+            "configurePreset": "debug"
+        },
+        {
+            "name": "testing",
+            "configurePreset": "testing"
+        },
+        {
+            "name": "fuzzing",
+            "configurePreset": "fuzzing"
+        }
+    ]
+}

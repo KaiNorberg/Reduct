@@ -17,7 +17,6 @@ jobs:
         include:
           - os: ubuntu-latest
           - os: windows-latest
-            cmake_extra: -G Ninja -DCMAKE_C_COMPILER=clang
 
     steps:
       - name: Checkout
@@ -30,7 +29,7 @@ jobs:
 
       - name: Install dependencies (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y build-essential rpm
+        run: sudo apt-get update && sudo apt-get install -y build-essential clang ninja-build rpm
 
       - name: Sync CMake Version with Tag
         shell: bash
@@ -40,8 +39,8 @@ jobs:
 
       - name: Build CLI
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_extra }}
-          cmake --build build --config Release
+          cmake --preset release
+          cmake --build --preset release
 
       - name: Prepare Artifacts
         shell: bash

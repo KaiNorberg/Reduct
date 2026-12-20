@@ -67,3 +67,8 @@ meta/docs
 compile_commands.json
 tmp*
 cachegrind*
+
+# CMake preset build directories
+build-debug/
+build-testing/
+build-fuzzing/
